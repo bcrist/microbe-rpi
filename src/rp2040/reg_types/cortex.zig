@@ -149,9 +149,9 @@ pub const SCB = extern struct {
 
     /// a.k.a. ICSR
     interrupt_control_state: MMIO(packed struct(u32) {
-        active_exception_number: Exception = @enumFromInt(0),
+        active_exception_number: Exception = @fromBackingInt(@intCast(0)),
         _reserved_9: u3 = 0,
-        pending_exception_number: Exception = @enumFromInt(0),
+        pending_exception_number: Exception = @fromBackingInt(@intCast(0)),
         _reserved_15: u1 = 0,
 
         /// Only includes external interrupts (i.e. exception number >= 16)

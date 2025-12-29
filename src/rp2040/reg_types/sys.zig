@@ -118,7 +118,7 @@ pub const BUSCTRL = extern struct {
         _reserved_18: u8 = 0,
     }, .rw),
     PERFSEL0: MMIO(packed struct(u32) {
-        PERFSEL0: PERFSEL = @enumFromInt(31),
+        PERFSEL0: PERFSEL = @fromBackingInt(@intCast(31)),
         _reserved_5: u27 = 0,
     }, .rw),
     PERFCTR1: MMIO(packed struct(u32) {
@@ -126,7 +126,7 @@ pub const BUSCTRL = extern struct {
         _reserved_18: u8 = 0,
     }, .rw),
     PERFSEL1: MMIO(packed struct(u32) {
-        PERFSEL1: PERFSEL = @enumFromInt(31),
+        PERFSEL1: PERFSEL = @fromBackingInt(@intCast(31)),
         _reserved_5: u27 = 0,
     }, .rw),
     PERFCTR2: MMIO(packed struct(u32) {
@@ -134,7 +134,7 @@ pub const BUSCTRL = extern struct {
         _reserved_18: u8 = 0,
     }, .rw),
     PERFSEL2: MMIO(packed struct(u32) {
-        PERFSEL2: PERFSEL = @enumFromInt(31),
+        PERFSEL2: PERFSEL = @fromBackingInt(@intCast(31)),
         _reserved_5: u27 = 0,
     }, .rw),
     PERFCTR3: MMIO(packed struct(u32) {
@@ -142,7 +142,7 @@ pub const BUSCTRL = extern struct {
         _reserved_18: u8 = 0,
     }, .rw),
     PERFSEL3: MMIO(packed struct(u32) {
-        PERFSEL3: PERFSEL = @enumFromInt(31),
+        PERFSEL3: PERFSEL = @fromBackingInt(@intCast(31)),
         _reserved_5: u27 = 0,
     }, .rw),
 };

@@ -1,32 +1,13 @@
-pub const ROSC_Params = struct {
-    range: union(enum) {
-        low: [8]reg_types.clk.ROSC_Stage_Drive_Strength,
-        medium: [6]reg_types.clk.ROSC_Stage_Drive_Strength,
-        high: [4]reg_types.clk.ROSC_Stage_Drive_Strength,
-    },
-    divisor: comptime_int, // 1 - 32
-
-    pub const default: ROSC_Params = .{
-        .range = .{ .low = .{
-            .@"1x", .@"1x", .@"1x", .@"1x",
-            .@"1x", .@"1x", .@"1x", .@"1x",
-        }},
-        .divisor = 16,
-    };
-};
-
-pub const ROSC_Config = union(enum) {
-    // This will not be very accurate, depends heavily on process/voltage/temperature
-    frequency_hz: comptime_int,
-    manual: ROSC_Params,
-};
-
 pub const Config = struct {
-    rosc: ?ROSC_Config = null,
+    rosc: ?union(enum) {
+        // This will not be very accurate, depends heavily on process/voltage/temperature
+        frequency: microbe.Frequency,
+        manual: rosc.Params,
+    } = null,
 
     xosc: ?struct {
         /// Depends on crystal; typically 12 MHz for compatibility with USB boot ROM
-        frequency_hz: comptime_int = 12_000_000,
+        frequency: microbe.Frequency = .init_mhz(12),
         startup_delay_cycles: comptime_int = 50_000,
     } = null,
 
@@ -38,7 +19,7 @@ pub const Config = struct {
         invert: bool,
         hysteresis: bool,
         maintenance: reg_types.io.Pin_Maintenance,
-        frequency_hz: comptime_int,
+        frequency: microbe.Frequency,
     } = .{ null, null },
 
     ref: struct {
@@ -49,8 +30,8 @@ pub const Config = struct {
             gpin0,
             gpin1,
         },
-        frequency_hz: ?comptime_int,
-    } = .{ .source = null, .frequency_hz = null },
+        frequency: ?microbe.Frequency,
+    } = .{ .source = null, .frequency = null },
 
     sys: struct {
         source: ?enum {
@@ -62,23 +43,23 @@ pub const Config = struct {
             gpin0,
             gpin1,
         },
-        frequency_hz: ?comptime_int,
-    } = .{ .source = null, .frequency_hz = null },
+        frequency: ?microbe.Frequency,
+    } = .{ .source = null, .frequency = null },
 
     microtick: struct {
         source: enum {
             ref,
         } = .ref,
-        period_ns: comptime_int,
-    } = .{ .period_ns = 1_000 },
+        frequency: microbe.Frequency,
+    } = .{ .frequency = .init_mhz(1) },
 
     tick: ?struct {
         source: enum {
             sys,
             microtick,
         } = .microtick,
-        period_ns: comptime_int,
-    } = .{ .period_ns = 10_000_000 },
+        frequency: microbe.Frequency,
+    } = .{ .frequency = .init_hz(100) },
 
     gpout: [4]?struct {
         pad: Pad_ID,
@@ -95,7 +76,7 @@ pub const Config = struct {
             adc,
             rtc,
         },
-        frequency_hz: ?comptime_int = null,
+        frequency: ?microbe.Frequency = null,
         invert: bool = false,
         slew: reg_types.io.Slew_Rate,
         strength: reg_types.io.Drive_Strength,
@@ -116,17 +97,17 @@ pub const Config = struct {
 
     usb: ?struct {
         source: ?USB_ADC_RTC_Source = null,
-        frequency_hz: comptime_int = 48_000_000,
+        frequency: microbe.Frequency = .init_mhz(48),
     } = null,
 
     adc: ?struct {
         source: ?USB_ADC_RTC_Source = null,
-        frequency_hz: comptime_int = 48_000_000,
+        frequency: microbe.Frequency = .init_mhz(48),
     } = null,
 
     rtc: ?struct {
         source: USB_ADC_RTC_Source,
-        frequency_hz: comptime_int,
+        frequency: microbe.Frequency,
     } = null,
 
     // TODO sys clock resuscitation config
@@ -156,20 +137,20 @@ pub const Generic_Source = enum {
     rtc,
     microtick,
 
-    pub fn get_frequency_from_config(comptime self: Generic_Source, comptime parsed: Parsed_Config) comptime_int {
+    pub fn get_frequency_from_config(comptime self: Generic_Source, comptime parsed: Parsed_Config) microbe.Frequency {
         return switch (self) {
-            .sys_pll => parsed.sys_pll.frequency_hz,
-            .usb_pll => parsed.usb_pll.frequency_hz,
-            .rosc => parsed.rosc.frequency_hz,
-            .xosc => parsed.xosc.frequency_hz,
-            .gpin0 => parsed.gpin[0].frequency_hz,
-            .gpin1 => parsed.gpin[1].frequency_hz,
-            .ref => parsed.ref.frequency_hz,
-            .sys => parsed.sys.frequency_hz,
-            .usb => parsed.usb.frequency_hz,
-            .adc => parsed.adc.frequency_hz,
-            .rtc => parsed.rtc.frequency_hz,
-            .microtick => parsed.microtick.frequency_hz,
+            .sys_pll => parsed.sys_pll.frequency,
+            .usb_pll => parsed.usb_pll.frequency,
+            .rosc => parsed.rosc.frequency,
+            .xosc => parsed.xosc.frequency,
+            .gpin0 => parsed.gpin[0].frequency,
+            .gpin1 => parsed.gpin[1].frequency,
+            .ref => parsed.ref.frequency,
+            .sys => parsed.sys.frequency,
+            .usb => parsed.usb.frequency,
+            .adc => parsed.adc.frequency,
+            .rtc => parsed.rtc.frequency,
+            .microtick => parsed.microtick.frequency,
         };
     }
 };
@@ -177,16 +158,15 @@ pub const Generic_Source = enum {
 pub const Generic_Clock_Generator_Config = struct {
     source: Generic_Source,
     divisor_256ths: comptime_int,
-    frequency_hz: comptime_int,
-    period_ns: comptime_int,
+    frequency: microbe.Frequency,
 
-    pub fn init(comptime source: Generic_Source, comptime target_frequency_hz: comptime_int, comptime fractional_divisor: bool, comptime parsed: Parsed_Config) Generic_Clock_Generator_Config {
-        const source_frequency_hz = source.get_frequency_from_config(parsed);
-        if (source_frequency_hz == 0) {
+    pub fn init(comptime source: Generic_Source, comptime target_frequency: microbe.Frequency, comptime fractional_divisor: bool, comptime parsed: Parsed_Config) Generic_Clock_Generator_Config {
+        const source_frequency = source.get_frequency_from_config(parsed);
+        if (source_frequency == .dc) {
             @compileError("Source clock is disabled");
         }
 
-        var divisor_256ths = util.div_round(source_frequency_hz * 256, target_frequency_hz);
+        var divisor_256ths = source_frequency.mul_div_freq(256, target_frequency);
         if (fractional_divisor) {
             if (divisor_256ths < 0x180) {
                 divisor_256ths = 0x100;
@@ -202,19 +182,18 @@ pub const Generic_Clock_Generator_Config = struct {
         } else {
             divisor_256ths = 0x300;
         }
-        const frequency_hz = util.div_round(source_frequency_hz * 256, divisor_256ths);
-        if (frequency_hz != target_frequency_hz) {
+        const frequency = source_frequency.mul_div(256, divisor_256ths);
+        if (frequency != target_frequency) {
             @compileError(std.fmt.comptimePrint("Cannot achieve clock generator target frequency {}; closest possible is {}", .{
-                util.fmt_frequency(target_frequency_hz),
-                util.fmt_frequency(frequency_hz),
+                target_frequency,
+                frequency,
             }));
         }
 
         return .{
             .source = source,
             .divisor_256ths = divisor_256ths,
-            .frequency_hz = frequency_hz,
-            .period_ns = util.div_round(1_000_000_000, frequency_hz),
+            .frequency = frequency,
         };
     }
 
@@ -238,22 +217,19 @@ pub const Generic_Clock_Generator_Config = struct {
     pub const default: Generic_Clock_Generator_Config = .{
         .source = .rosc,
         .divisor_256ths = 256,
-        .frequency_hz = 0,
-        .period_ns = 0,
+        .frequency = .dc,
     };
 };
 
 pub const Parsed_Config = struct {
     xosc: struct {
         /// Depends on crystal; typically 12 MHz for compatibility with USB boot ROM
-        frequency_hz: comptime_int,
-        period_ns: comptime_int,
+        frequency: microbe.Frequency,
         startup_delay_cycles: comptime_int = 50_000,
     },
     rosc: struct {
-        frequency_hz: comptime_int,
-        period_ns: comptime_int,
-        params: ROSC_Params,
+        frequency: microbe.Frequency,
+        params: rosc.Params,
     },
     sys_pll: Parsed_PLL_Config,
     usb_pll: Parsed_PLL_Config,
@@ -262,21 +238,18 @@ pub const Parsed_Config = struct {
         invert: bool,
         hysteresis: bool,
         maintenance: reg_types.io.Pin_Maintenance,
-        frequency_hz: comptime_int,
-        period_ns: comptime_int,
+        frequency: microbe.Frequency,
     },
     ref: Generic_Clock_Generator_Config,
     sys: Generic_Clock_Generator_Config,
     microtick: struct {
         source: Generic_Source,
-        period_ns: comptime_int,
-        frequency_hz: comptime_int,
+        frequency: microbe.Frequency,
         watchdog_cycles: comptime_int,
     },
     tick: struct {
         source: Generic_Source,
-        period_ns: comptime_int,
-        frequency_hz: comptime_int,
+        frequency: microbe.Frequency,
         reload_value: comptime_int,
     },
     uart_spi: Generic_Clock_Generator_Config,
@@ -297,36 +270,32 @@ pub fn get_config() Parsed_Config {
 }
 
 pub const reset_config = parse_config(.{
-    .rosc = .{ .manual = ROSC_Params.default },
+    .rosc = .{ .manual = .default },
 });
 
 pub fn parse_config(comptime config: Config) Parsed_Config {
     return comptime done: {
         var parsed = Parsed_Config{
             .rosc = .{
-                .frequency_hz = 0,
-                .period_ns = 0,
-                .params = ROSC_Params.default,
+                .frequency = .dc,
+                .params = .default,
             },
             .xosc = .{
-                .frequency_hz = 0,
-                .period_ns = 0,
+                .frequency = .dc,
             },
             .sys_pll = Parsed_PLL_Config.disabled,
             .usb_pll = Parsed_PLL_Config.disabled,
             .gpin = .{
                 .{
                     .pad = .GPIO20,
-                    .frequency_hz = 0,
-                    .period_ns = 0,
+                    .frequency = .dc,
                     .invert = false,
                     .hysteresis = true,
                     .maintenance = .float,
                 },
                 .{
                     .pad = .GPIO22,
-                    .frequency_hz = 0,
-                    .period_ns = 0,
+                    .frequency = .dc,
                     .invert = false,
                     .hysteresis = true,
                     .maintenance = .float,
@@ -340,14 +309,12 @@ pub fn parse_config(comptime config: Config) Parsed_Config {
             .rtc = Generic_Clock_Generator_Config.default,
             .microtick = .{
                 .source = .ref,
-                .period_ns = 0,
-                .frequency_hz = 0,
+                .frequency = .dc,
                 .watchdog_cycles = 0,
             },
             .tick = .{
                 .source = .ref,
-                .period_ns = 0,
-                .frequency_hz = 0,
+                .frequency = .dc,
                 .reload_value = 0,
             },
             .gpout = .{
@@ -359,8 +326,7 @@ pub fn parse_config(comptime config: Config) Parsed_Config {
                     .generator = .{
                         .source = .ref,
                         .divisor_256ths = 256,
-                        .frequency_hz = 0,
-                        .period_ns = 0,
+                        .frequency = .dc,
                     },
                 },
                 .{
@@ -371,8 +337,7 @@ pub fn parse_config(comptime config: Config) Parsed_Config {
                     .generator = .{
                         .source = .ref,
                         .divisor_256ths = 256,
-                        .frequency_hz = 0,
-                        .period_ns = 0,
+                        .frequency = .dc,
                     },
                 },
                 .{
@@ -383,8 +348,7 @@ pub fn parse_config(comptime config: Config) Parsed_Config {
                     .generator = .{
                         .source = .ref,
                         .divisor_256ths = 256,
-                        .frequency_hz = 0,
-                        .period_ns = 0,
+                        .frequency = .dc,
                     },
                 },
                 .{
@@ -395,41 +359,37 @@ pub fn parse_config(comptime config: Config) Parsed_Config {
                     .generator = .{
                         .source = .ref,
                         .divisor_256ths = 256,
-                        .frequency_hz = 0,
-                        .period_ns = 0,
+                        .frequency = .dc,
                     },
                 },
             },
         };
 
-        if (config.rosc) |rosc| {
-            switch (rosc) {
+        if (config.rosc) |rcfg| {
+            switch (rcfg) {
                 .manual => |params| {
-                    parsed.rosc.frequency_hz = 6_000_000; // TODO
+                    parsed.rosc.frequency = .init_mhz(6); // TODO
                     parsed.rosc.params = params;
                 },
-                .frequency_hz => |freq| {
-                    parsed.rosc.frequency_hz = freq;
+                .frequency => |freq| {
+                    parsed.rosc.frequency = freq;
                     // TODO params
                 },
             }
-            parsed.rosc.period_ns = util.div_round(1_000_000_000, parsed.rosc.frequency_hz);
         }
 
         if (config.xosc) |xosc| {
-            parsed.xosc.frequency_hz = xosc.frequency_hz;
-            parsed.xosc.period_ns = util.div_round(1_000_000_000, xosc.frequency_hz);
+            parsed.xosc.frequency = xosc.frequency;
             parsed.xosc.startup_delay_cycles = (xosc.startup_delay_cycles / 256) * 256;
-            if (xosc.frequency_hz < 1_000_000) @compileError("XOSC frequency should be at least 1 MHz");
-            if (xosc.frequency_hz > 50_000_000) @compileError("XOSC frequency should be <= 50 MHz (15 MHz if using a crystal)");
+            parsed.xosc.frequency.check("XOSC", .init_mhz(1), .init_mhz(50)); // max=15MHz if using a crystal
         }
 
         if (config.sys_pll) |pll| {
-            parsed.sys_pll = parse_pll_config(pll, parsed.xosc.frequency_hz);
+            parsed.sys_pll = parse_pll_config(pll, parsed.xosc.frequency);
         }
 
         if (config.usb_pll) |pll| {
-            parsed.usb_pll = parse_pll_config(pll, parsed.xosc.frequency_hz);
+            parsed.usb_pll = parse_pll_config(pll, parsed.xosc.frequency);
         }
 
         for (0..2) |n| {
@@ -447,127 +407,119 @@ pub fn parse_config(comptime config: Config) Parsed_Config {
                     .invert = gpin.invert,
                     .hysteresis = gpin.hysteresis,
                     .maintenance = gpin.maintenance,
-                    .frequency_hz = gpin.frequency_hz,
-                    .period_ns = util.div_round(1_000_000_000, gpin.frequency_hz),
+                    .frequency = gpin.frequency,
                 };
-                check_frequency("GPIN", parsed.gpin[n].frequency_hz, 1, 50_000_000);
+                parsed.gpin[n].frequency.check("GPIN", .init_hz(1), .init_mhz(50));
             }
         }
 
         const ref_source: Generic_Source = src: {
             if (config.ref.source) |source| {
-                break :src std.enums.nameCast(Generic_Source, @tagName(source));
+                break :src @field(Generic_Source, @tagName(source));
             }
-            break :src if (parsed.xosc.frequency_hz > 0) .xosc else .rosc;
+            break :src if (parsed.xosc.frequency != .dc) .xosc else .rosc;
         };
         const ref_source_freq = ref_source.get_frequency_from_config(parsed);
-        if (ref_source_freq == 0) @compileError(std.fmt.comptimePrint("Ref clock source (.{s}) is not configured!", .{ @tagName(ref_source) }));
-        parsed.ref = Generic_Clock_Generator_Config.init(ref_source, config.ref.frequency_hz orelse ref_source_freq, false, parsed);
-        check_frequency("ref", parsed.ref.frequency_hz, 1, 133_000_000);
+        if (ref_source_freq == .dc) @compileError(std.fmt.comptimePrint("Ref clock source (.{s}) is not configured!", .{@tagName(ref_source)}));
+        parsed.ref = Generic_Clock_Generator_Config.init(ref_source, config.ref.frequency orelse ref_source_freq, false, parsed);
+        parsed.ref.frequency.check("ref", .init_hz(1), .init_mhz(133));
 
         const sys_source: Generic_Source = src: {
             if (config.sys.source) |source| {
-                break :src std.enums.nameCast(Generic_Source, @tagName(source));
+                break :src @field(Generic_Source, @tagName(source));
             }
-            if (parsed.sys_pll.frequency_hz > 0) break :src .sys_pll;
-            break :src if (parsed.xosc.frequency_hz > 0) .xosc else .rosc;
+            if (parsed.sys_pll.frequency != .dc) break :src .sys_pll;
+            break :src if (parsed.xosc.frequency != .dc) .xosc else .rosc;
         };
         const sys_source_freq = sys_source.get_frequency_from_config(parsed);
-        if (sys_source_freq == 0) @compileError(std.fmt.comptimePrint("Sys clock source (.{s}) is not configured!", .{ @tagName(sys_source) }));
-        parsed.sys = Generic_Clock_Generator_Config.init(sys_source, config.sys.frequency_hz orelse sys_source.get_frequency_from_config(parsed), true, parsed);
-        check_frequency("sys", parsed.sys.frequency_hz, 1, 133_000_000);
+        if (sys_source_freq == .dc) @compileError(std.fmt.comptimePrint("Sys clock source (.{s}) is not configured!", .{@tagName(sys_source)}));
+        parsed.sys = Generic_Clock_Generator_Config.init(sys_source, config.sys.frequency orelse sys_source.get_frequency_from_config(parsed), true, parsed);
+        parsed.sys.frequency.check("sys", .init_hz(1), .init_mhz(133));
 
         {
-            parsed.microtick.source = std.enums.nameCast(Generic_Source, @tagName(config.microtick.source));
-            const source_frequency_hz = parsed.microtick.source.get_frequency_from_config(parsed);
+            parsed.microtick.source = @field(Generic_Source, @tagName(config.microtick.source));
+            const source_frequency = parsed.microtick.source.get_frequency_from_config(parsed);
 
-            parsed.microtick.period_ns = config.microtick.period_ns;
-            const divisor = util.div_round(source_frequency_hz * parsed.microtick.period_ns, 1_000_000_000);
+            const divisor = source_frequency.divisor_ratio(config.microtick.frequency);
             if (divisor == 0) {
-                @compileError(std.fmt.comptimePrint("Ref clock ({}) too slow for microtick period ({} ns)", .{
-                    util.fmt_frequency(source_frequency_hz),
-                    parsed.microtick.period_ns,
+                @compileError(std.fmt.comptimePrint("Ref clock ({}) too slow for microtick frequency of {}", .{
+                    source_frequency,
+                    parsed.microtick.frequency,
                 }));
             } else if (divisor >= 512) {
-                @compileError(std.fmt.comptimePrint("Ref clock ({}) too fast for microtick priod ({} ns); div={}!", .{
-                    util.fmt_frequency(source_frequency_hz),
-                    parsed.microtick.period_ns,
+                @compileError(std.fmt.comptimePrint("Ref clock ({}) too fast for microtick frequency of {}; div={}!", .{
+                    source_frequency,
+                    parsed.microtick.frequency,
                     divisor,
                 }));
             }
 
             parsed.microtick.watchdog_cycles = divisor;
-            parsed.microtick.frequency_hz = util.div_round(source_frequency_hz, divisor);
-            
-            const actual_period = util.div_round(divisor * 1_000_000_000, parsed.ref.frequency_hz);
-                if (actual_period != parsed.microtick.period_ns) {
-                    @compileError(std.fmt.comptimePrint("Invalid microtick period; closest match is {} ns ({} cycles, {} microtick, {} source clock)", .{
-                        actual_period,
-                        divisor,
-                        util.fmt_frequency(parsed.microtick.frequency_hz),
-                        util.fmt_frequency(source_frequency_hz),
-                    }));
-                }
-            check_frequency("microtick", parsed.microtick.frequency_hz, 1, 133_000_000);
+            parsed.microtick.frequency = source_frequency.divide(divisor);
+
+            if (parsed.microtick.frequency != config.microtick.frequency) {
+                @compileError(std.fmt.comptimePrint("Invalid microtick frequency; closest match is {} ({} cycles, {} source clock)", .{
+                    parsed.microtick.frequency,
+                    divisor,
+                    source_frequency,
+                }));
+            }
+            parsed.microtick.frequency.check("microtick", .init_hz(1), .init_mhz(133));
         }
 
         if (config.tick) |tick| {
-            parsed.tick.source = std.enums.nameCast(Generic_Source, @tagName(tick.source));
-            const source_frequency_hz = parsed.tick.source.get_frequency_from_config(parsed);
+            parsed.tick.source = @field(Generic_Source, @tagName(tick.source));
+            const source_frequency = parsed.tick.source.get_frequency_from_config(parsed);
 
-            parsed.tick.period_ns = tick.period_ns;
-            var cycles_per_interrupt = util.div_round(source_frequency_hz * tick.period_ns, 1_000_000_000);
+            var cycles_per_interrupt = source_frequency.divisor_ratio(tick.frequency);
 
             // systick interrupt only fires if RELOAD is > 0, and RELOAD is cycles_per_interrupt - 1,
             cycles_per_interrupt = @max(2, cycles_per_interrupt);
 
-            const actual_freq = util.div_round(source_frequency_hz, cycles_per_interrupt);
-            const actual_period = util.div_round(cycles_per_interrupt * 1_000_000_000, source_frequency_hz);
-            if (actual_period != tick.period_ns) {
-                @compileError(std.fmt.comptimePrint("Invalid tick period; closest match is {} ns ({} cycles per interrupt, {} tick, {} source clock)", .{
-                    actual_period,
+            parsed.tick.frequency = source_frequency.divide(cycles_per_interrupt);
+            parsed.tick.reload_value = cycles_per_interrupt - 1;
+            if (parsed.tick.frequency != tick.frequency) {
+                @compileError(std.fmt.comptimePrint("Invalid tick frequency; closest match is {} ({} cycles per interrupt, {} source clock)", .{
+                    parsed.tick.frequency,
                     cycles_per_interrupt,
-                    util.fmt_frequency(actual_freq),
-                    util.fmt_frequency(source_frequency_hz),
+                    source_frequency,
                 }));
             }
-            parsed.tick.frequency_hz = actual_freq;
-            parsed.tick.reload_value = cycles_per_interrupt - 1;
-            check_frequency("tick", parsed.tick.frequency_hz, 1, 1_000_000);
+            parsed.tick.frequency.check("tick", .init_hz(1), .init_mhz(1));
         }
 
         if (config.uart_spi) |uart_spi| {
-            const source = std.enums.nameCast(Generic_Source, @tagName(uart_spi.source));
+            const source = @field(Generic_Source, @tagName(uart_spi.source));
             parsed.uart_spi = Generic_Clock_Generator_Config.init(source, source.get_frequency_from_config(parsed), false, parsed);
-            check_frequency("UART/SPI", parsed.uart_spi.frequency_hz, 1, 133_000_000);
+            parsed.uart_spi.frequency.check("UART/SPI", .init_hz(1), .init_mhz(133));
         }
 
         if (config.usb) |usb| {
             const source: Generic_Source = src: {
                 if (usb.source) |source| {
-                    break :src std.enums.nameCast(Generic_Source, @tagName(source));
+                    break :src @field(Generic_Source, @tagName(source));
                 }
-                break :src if (parsed.usb_pll.frequency_hz > 0) .usb_pll else .sys_pll;
+                break :src if (parsed.usb_pll.frequency != .dc) .usb_pll else .sys_pll;
             };
-            parsed.usb = Generic_Clock_Generator_Config.init(source, usb.frequency_hz, false, parsed);
-            check_frequency("USB", parsed.usb.frequency_hz, 47_999_000, 48_001_000);
+            parsed.usb = Generic_Clock_Generator_Config.init(source, usb.frequency, false, parsed);
+            parsed.usb.frequency.check("USB", .init_khz(47_999), .init_khz(48_001));
         }
 
         if (config.adc) |adc| {
             const source: Generic_Source = src: {
                 if (adc.source) |source| {
-                    break :src std.enums.nameCast(Generic_Source, @tagName(source));
+                    break :src @field(Generic_Source, @tagName(source));
                 }
-                break :src if (parsed.usb_pll.frequency_hz > 0) .usb_pll else .sys_pll;
+                break :src if (parsed.usb_pll.frequency != .dc) .usb_pll else .sys_pll;
             };
-            parsed.usb = Generic_Clock_Generator_Config.init(source, adc.frequency_hz, false, parsed);
-            check_frequency("ADC", parsed.adc.frequency_hz, 47_990_000, 48_010_000);
+            parsed.usb = Generic_Clock_Generator_Config.init(source, adc.frequency, false, parsed);
+            parsed.adc.frequency.check("ADC", .init_khz(47_990), .init_khz(48_010));
         }
 
         if (config.rtc) |rtc| {
-            const source = std.enums.nameCast(Generic_Source, @tagName(rtc.source));
-            parsed.usb = Generic_Clock_Generator_Config.init(source, rtc.frequency_hz, true, parsed);
-            check_frequency("RTC", parsed.rtc.frequency_hz, 1, 65536);
+            const source = @field(Generic_Source, @tagName(rtc.source));
+            parsed.usb = Generic_Clock_Generator_Config.init(source, rtc.frequency, true, parsed);
+            parsed.rtc.frequency.check("RTC", .init_hz(1), .init_hz(65_536));
         }
 
         for (0.., config.gpout, &parsed.gpout) |n, maybe_gpout, *parsed_gpout| {
@@ -583,14 +535,14 @@ pub fn parse_config(comptime config: Config) Parsed_Config {
                     @compileError(std.fmt.comptimePrint("Expected pad {s} for GP clock output {}", .{ @tagName(io), n }));
                 }
 
-                const source = std.enums.nameCast(Generic_Source, @tagName(gpout.source));
+                const source = @field(Generic_Source, @tagName(gpout.source));
                 parsed_gpout.pad = gpout.pad;
                 parsed_gpout.invert = gpout.invert;
                 parsed_gpout.slew = gpout.slew;
                 parsed_gpout.strength = gpout.strength;
                 parsed_gpout.generator = Generic_Clock_Generator_Config.init(source, source.get_frequency_from_config(parsed), true, parsed);
 
-                check_frequency("GPOUT", parsed_gpout.frequency_hz, 1, 50_000_000);
+                parsed_gpout.generator.frequency.check("GPOUT", .init_hz(1), .init_mhz(50));
             }
         }
 
@@ -603,127 +555,118 @@ pub const PLL_Config = struct {
         auto: void,
         /// VCO frequency must be between 750-1600 MHz,
         /// and an integer multiple (6x - 49x) of the output frequency
-        frequency_hz: comptime_int,
+        frequency: microbe.Frequency,
         manual: struct {
             /// xosc / divisor must be >= 5 MHz
             divisor: comptime_int, // 1 - 63
             multiplier: comptime_int, // 16 - 320
         },
     } = .{ .auto = {} },
-    frequency_hz: comptime_int = 0,
+    frequency: microbe.Frequency = .dc,
 };
 
 pub const Parsed_PLL_Config = struct {
     vco: struct {
         divisor: comptime_int, // 1 - 63
         multiplier: comptime_int, // 16 - 320
-        frequency_hz: comptime_int,
-        period_ns: comptime_int,
+        frequency: microbe.Frequency,
     },
     output_divisor0: comptime_int, // 1 - 7
     output_divisor1: comptime_int, // 1 - 7
-    frequency_hz: comptime_int,
-    period_ns: comptime_int,
+    frequency: microbe.Frequency,
 
-    pub const disabled = Parsed_PLL_Config {
+    pub const disabled = Parsed_PLL_Config{
         .vco = .{
             .divisor = 1,
             .multiplier = 16,
-            .frequency_hz = 0,
-            .period_ns = 0,
+            .frequency = .dc,
         },
         .output_divisor0 = 7,
         .output_divisor1 = 7,
-        .frequency_hz = 0,
-        .period_ns = 0,
+        .frequency = .dc,
     };
 };
 
-pub fn parse_pll_config(comptime config: PLL_Config, comptime xosc_frequency_hz: comptime_int) Parsed_PLL_Config {
-    if (config.frequency_hz == 0) @compileError("PLL output frequency must be > 0; use .sys_pll = null or .usb_pll = null to disable");
+pub fn parse_pll_config(comptime config: PLL_Config, comptime xosc_frequency: microbe.Frequency) Parsed_PLL_Config {
+    if (config.frequency == .dc) @compileError("PLL output frequency must be > 0; use .sys_pll = null or .usb_pll = null to disable");
 
     return switch (config.vco) {
         .auto => pll_params_auto(.{
-            .xosc_frequency_hz = xosc_frequency_hz,
-            .out_frequency_hz = config.frequency_hz,
+            .xosc_frequency = xosc_frequency,
+            .out_frequency = config.frequency,
         }),
-        .frequency_hz => |vco_freq| pll_params_explicit_vco(.{
-            .xosc_frequency_hz = xosc_frequency_hz,
-            .vco_frequency_hz = vco_freq,
-            .out_frequency_hz = config.frequency_hz,
+        .frequency => |vco_freq| pll_params_explicit_vco(.{
+            .xosc_frequency = xosc_frequency,
+            .vco_frequency = vco_freq,
+            .out_frequency = config.frequency,
         }),
         .manual => |params| pll_params_manual(.{
-            .xosc_frequency_hz = xosc_frequency_hz,
+            .xosc_frequency = xosc_frequency,
             .divisor = params.divisor,
             .multiplier = params.multiplier,
-            .out_frequency_hz = config.frequency_hz,
+            .out_frequency = config.frequency,
         }),
     };
 }
 
 pub const PLL_Params_Manual_Options = struct {
-    xosc_frequency_hz: comptime_int,
+    xosc_frequency: microbe.Frequency,
     divisor: comptime_int,
     multiplier: comptime_int,
-    out_frequency_hz: comptime_int,
+    out_frequency: microbe.Frequency,
 };
 pub fn pll_params_manual(comptime options: PLL_Params_Manual_Options) Parsed_PLL_Config {
     @setEvalBranchQuota(1_000_000);
     return comptime done: {
-        if (options.xosc_frequency_hz < 5_000_000) @compileError("XOSC frequency must be >= 5 MHz when using PLLs");
+        if (options.xosc_frequency.hz() < 5_000_000) @compileError("XOSC frequency must be >= 5 MHz when using PLLs");
         if (options.divisor < 1) @compileError("PLL input divisor must be >= 1");
         if (options.divisor > 63) @compileError("PLL input divisor must be <= 63");
 
         if (options.multiplier < 16) @compileError("PLL multiplier must be >= 16");
         if (options.multiplier > 320) @compileError("PLL multiplier must be <= 320");
 
-        var config = Parsed_PLL_Config {
+        var config = Parsed_PLL_Config{
             .vco = .{
                 .divisor = options.divisor,
                 .multiplier = options.multiplier,
-                .frequency_hz = util.div_round(options.xosc_frequency_hz * options.multiplier, options.divisor),
-                .period_ns = 0,
+                .frequency = options.xosc_frequency.mul_div(options.multiplier, options.divisor),
             },
             .output_divisor0 = 1,
             .output_divisor1 = 1,
-            .frequency_hz = 0,
-            .period_ns = 0,
+            .frequency = .dc,
         };
 
-        config.vco.period_ns = util.div_round(1_000_000_000, config.vco.frequency_hz);
-
-        check_frequency("VCO", config.vco.frequency_hz, 750_000_000, 1_600_000_000);
-        find_pll_output_divisors(&config, options.out_frequency_hz);
+        config.vco.frequency.check("VCO", .init_mhz(750), .init_mhz(1_600));
+        find_pll_output_divisors(&config, options.out_frequency);
 
         break :done config;
     };
 }
 
-fn find_pll_output_divisors(comptime config: *Parsed_PLL_Config, comptime out_frequency_hz: comptime_int) void {
+fn find_pll_output_divisors(comptime config: *Parsed_PLL_Config, comptime out_frequency: microbe.Frequency) void {
     comptime done: {
-        var closest_match_freq = 0;
-        var closest_low_match_freq = 0;
+        var closest_match_freq: microbe.Frequency = .dc;
+        var closest_low_match_freq: microbe.Frequency = .dc;
         for (1..8) |divisor0| {
-            const f0 = util.div_round(config.vco.frequency_hz, divisor0);
-            if (f0 < closest_low_match_freq) break;
+            const f0 = config.vco.frequency.divide(divisor0);
+            if (f0.hz() < closest_low_match_freq.hz()) break;
 
-            for (1 .. divisor0 + 1) |divisor1| {
-                const f1 = util.div_round(f0, divisor1);
+            for (1..divisor0 + 1) |divisor1| {
+                const f1 = f0.divide(divisor1);
 
-                if (f1 == out_frequency_hz) {
+                if (f1 == out_frequency) {
                     config.output_divisor0 = divisor0;
                     config.output_divisor1 = divisor1;
-                    config.frequency_hz = f1;
-                    config.period_ns = util.div_round(1_000_000_000, f1);
+                    config.frequency = f1;
                     break :done;
-                } else if (f1 < closest_low_match_freq) {
+                } else if (f1.hz() < closest_low_match_freq.hz()) {
                     break;
-                } else if (f1 < out_frequency_hz) {
+                } else if (f1.hz() < out_frequency.hz()) {
                     closest_low_match_freq = f1;
                 }
 
-                const delta = std.math.absInt(f1 - out_frequency_hz);
-                const closest_delta = std.math.absInt(closest_match_freq - out_frequency_hz);
+                const delta = @abs(f1.hz_comptime() - out_frequency.hz_comptime());
+                const closest_delta = @abs(closest_match_freq.hz_comptime() - out_frequency.hz_comptime());
 
                 if (delta < closest_delta) {
                     closest_match_freq = f1;
@@ -731,112 +674,110 @@ fn find_pll_output_divisors(comptime config: *Parsed_PLL_Config, comptime out_fr
             }
         }
 
-        const error_ppm = std.math.absInt(closest_match_freq - out_frequency_hz) * 1000_000 / out_frequency_hz;
+        const error_ppm = @abs(closest_match_freq.hz_comptime() - out_frequency.hz_comptime()) * 1000_000 / out_frequency.hz_comptime();
 
         @compileError(std.fmt.comptimePrint("Can't generate PLL output frequency: {}.  Closest match is {} ({} ppm error)", .{
-            util.fmt_frequency(out_frequency_hz),
-            util.fmt_frequency(closest_match_freq),
+            out_frequency,
+            closest_match_freq,
             error_ppm,
         }));
     }
 }
 
 pub const PLL_Params_Explicit_VCO_Options = struct {
-    xosc_frequency_hz: comptime_int,
-    vco_frequency_hz: comptime_int,
-    out_frequency_hz: comptime_int,
+    xosc_frequency: microbe.Frequency,
+    vco_frequency: microbe.Frequency,
+    out_frequency: microbe.Frequency,
 };
 pub fn pll_params_explicit_vco(comptime options: PLL_Params_Explicit_VCO_Options) Parsed_PLL_Config {
     @setEvalBranchQuota(1_000_000);
     return comptime done: {
-        var closest_match_freq = 0;
+        var closest_match_freq: microbe.Frequency = .dc;
         for (1..64) |divisor| {
-            const input = util.div_round(options.xosc_frequency_hz, options.divisor);
-            if (input < 5_000_000) break;
+            const input = options.xosc_frequency.divide(options.divisor);
+            if (input.hz() < 5_000_000) break;
 
             for (16..321) |multiplier| {
-                const vco = input * multiplier;
+                const vco = input.hz_comptime() * multiplier;
 
                 if (vco > 1_600_000_000) break;
                 if (vco < 750_000_000) continue;
 
-                if (vco == options.vco_frequency_hz) {
-                    break :done pll_params_manual(options.xosc_frequency_hz, divisor, multiplier, options.out_frequency_hz);
+                if (vco == options.vco_frequency.hz()) {
+                    break :done pll_params_manual(options.xosc_frequency, divisor, multiplier, options.out_frequency);
                 }
 
-                const delta = std.math.absInt(vco - options.vco_frequency_hz);
-                const closest_delta = std.math.absInt(closest_match_freq - options.vco_frequency_hz);
+                const delta = @abs(vco - options.vco_frequency.hz_comptime());
+                const closest_delta = @abs(closest_match_freq.hz_comptime() - options.vco_frequency.hz_comptime());
 
                 if (delta < closest_delta) {
-                    closest_match_freq = vco;
+                    closest_match_freq = .init_hz(vco);
                 }
             }
         }
 
-        const error_ppm = std.math.absInt(closest_match_freq - options.vco_frequency_hz) * 1000_000 / options.vco_frequency_hz;
+        const error_ppm = @abs(closest_match_freq.hz_comptime() - options.vco_frequency.hz_comptime()) * 1000_000 / options.vco_frequency.hz_comptime();
 
         @compileError(std.fmt.comptimePrint("Can't generate PLL VCO frequency: {}.  Closest match is {} ({} ppm error)", .{
-            util.fmt_frequency(options.vco_frequency_hz),
-            util.fmt_frequency(closest_match_freq),
+            options.vco_frequency,
+            closest_match_freq,
             error_ppm,
         }));
     };
 }
 
 pub const PLL_Params_Auto_Options = struct {
-    xosc_frequency_hz: comptime_int,
-    min_vco_frequency_hz: comptime_int = 750_000_000,
-    max_vco_frequency_hz: comptime_int = 1_600_000_000,
-    out_frequency_hz: comptime_int,
+    xosc_frequency: microbe.Frequency,
+    min_vco_frequency: microbe.Frequency = .init_mhz(750),
+    max_vco_frequency: microbe.Frequency = .init_mhz(1_600),
+    out_frequency: microbe.Frequency,
 };
 pub fn pll_params_auto(comptime options: PLL_Params_Auto_Options) Parsed_PLL_Config {
     @setEvalBranchQuota(1_000_000);
     return comptime done: {
-        if (options.xosc_frequency_hz < 5_000_000) @compileError("XOSC frequency must be >= 5 MHz when using PLLs");
-        if (options.min_vco_frequency_hz < 750_000_000) @compileError("Minimum VCO frequency is 750 MHz");
-        if (options.max_vco_frequency_hz > 1_600_000_000) @compileError("Maximum VCO frequency is 1600 MHz");
+        if (options.xosc_frequency.hz() < 5_000_000) @compileError("XOSC frequency must be >= 5 MHz when using PLLs");
+        if (options.min_vco_frequency.hz() < 750_000_000) @compileError("Minimum VCO frequency is 750 MHz");
+        if (options.max_vco_frequency.hz() > 1_600_000_000) @compileError("Maximum VCO frequency is 1600 MHz");
 
         var closest_match: ?Parsed_PLL_Config = null;
-        var closest_low_match_freq = 0;
+        var closest_low_match_freq: microbe.Frequency = .dc;
         for (1..64) |divisor| {
-            const input = util.div_round(options.xosc_frequency_hz, divisor);
-            if (input < 5_000_000) break;
+            const input = options.xosc_frequency.divide(divisor);
+            if (input.hz() < 5_000_000) break;
 
             for (16..321) |multiplier| {
-                const vco = input * multiplier;
+                const vco = input.hz_comptime() * multiplier;
 
-                if (vco > options.max_vco_frequency_hz) break;
-                if (vco < options.min_vco_frequency_hz) continue;
+                if (vco > options.max_vco_frequency.hz()) break;
+                if (vco < options.min_vco_frequency.hz()) continue;
 
                 for (1..8) |divisor0| {
-                    const f0 = util.div_round(vco, divisor0);
-                    if (f0 < closest_low_match_freq) break;
+                    const f0 = microbe.Frequency.init_hz(vco).divide(divisor0);
+                    if (f0.hz() < closest_low_match_freq.hz()) break;
 
-                    for (1 .. divisor0 + 1) |divisor1| {
-                        const f1 = util.div_round(f0, divisor1);
+                    for (1..divisor0 + 1) |divisor1| {
+                        const f1 = f0.divide(divisor1);
 
-                        if (f1 == options.out_frequency_hz) {
+                        if (f1 == options.out_frequency) {
                             break :done .{
                                 .vco = .{
                                     .divisor = divisor,
                                     .multiplier = multiplier,
-                                    .frequency_hz = vco,
-                                    .period_ns = util.div_round(1_000_000_000, vco),
+                                    .frequency = .init_hz(vco),
                                 },
                                 .output_divisor0 = divisor0,
                                 .output_divisor1 = divisor1,
-                                .frequency_hz = f1,
-                                .period_ns = util.div_round(1_000_000_000, f1),
+                                .frequency = f1,
                             };
-                        } else if (f1 < closest_low_match_freq) {
+                        } else if (f1.hz() < closest_low_match_freq.hz()) {
                             break;
-                        } else if (f1 < options.out_frequency_hz) {
+                        } else if (f1.hz() < options.out_frequency.hz()) {
                             closest_low_match_freq = f1;
                         }
 
                         if (closest_match) |closest| {
-                            const delta = @abs(f1 - options.out_frequency_hz);
-                            const closest_delta = @abs(closest.frequency_hz - options.out_frequency_hz);
+                            const delta = @abs(f1.hz_comptime() - options.out_frequency.hz_comptime());
+                            const closest_delta = @abs(closest.frequency.hz_comptime() - options.out_frequency.hz_comptime());
                             if (delta > closest_delta) {
                                 continue;
                             }
@@ -846,13 +787,11 @@ pub fn pll_params_auto(comptime options: PLL_Params_Auto_Options) Parsed_PLL_Con
                             .vco = .{
                                 .divisor = divisor,
                                 .multiplier = multiplier,
-                                .frequency_hz = vco,
-                                .period_ns = util.div_round(1_000_000_000, vco),
+                                .frequency = .init_hz(vco),
                             },
                             .output_divisor0 = divisor0,
                             .output_divisor1 = divisor1,
-                            .frequency_hz = f1,
-                            .period_ns = util.div_round(1_000_000_000, f1),
+                            .frequency = f1,
                         };
                     }
                 }
@@ -860,7 +799,7 @@ pub fn pll_params_auto(comptime options: PLL_Params_Auto_Options) Parsed_PLL_Con
         }
 
         if (closest_match) |closest| {
-            const error_ppm = std.math.absInt(closest.frequency_hz - options.out_frequency_hz) * 1000_000 / options.out_frequency_hz;
+            const error_ppm = @abs(closest.frequency.hz_comptime() - options.out_frequency.hz_comptime()) * 1000_000 / options.out_frequency.hz_comptime();
 
             @compileError(std.fmt.comptimePrint(
                 \\Can't generate PLL frequency: {}.  Closest match is:
@@ -870,47 +809,28 @@ pub fn pll_params_auto(comptime options: PLL_Params_Auto_Options) Parsed_PLL_Con
                 \\    Output divisors: /{} /{}
                 \\   Output frequency: {} ({} ppm error)
             , .{
-                util.fmt_frequency(options.out_frequency_hz),
-                util.fmt_frequency(options.xosc_frequency_hz),
-                util.fmt_frequency(util.div_round(options.xosc_frequency_hz, closest.vco.divisor)),
+                options.out_frequency,
+                options.xosc_frequency,
+                options.xosc_frequency.divide(closest.vco.divisor),
                 closest.vco.divisor,
-                util.fmt_frequency(closest.vco.frequency_hz),
+                closest.vco.frequency,
                 closest.vco.multiplier,
                 closest.output_divisor0,
                 closest.output_divisor1,
-                util.fmt_frequency(closest.frequency_hz),
+                closest.frequency,
                 error_ppm,
             }));
         } else {
-            @compileError(std.fmt.comptimePrint("Can't generate PLL frequency: {}", .{ util.fmt_frequency(options.out_frequency_hz) }));
+            @compileError(std.fmt.comptimePrint("Can't generate PLL frequency: {}", .{options.out_frequency}));
         }
     };
 }
 
-fn check_frequency(comptime name: []const u8, comptime freq: comptime_int, comptime min: comptime_int, comptime max: comptime_int) void {
-    comptime {
-        if (freq < min) {
-            invalid_frequency(name, freq, ">=", min);
-        } else if (freq > max) {
-            invalid_frequency(name, freq, "<=", max);
-        }
-    }
-}
-
-fn invalid_frequency(comptime name: []const u8, comptime actual: comptime_int, comptime dir: []const u8, comptime limit: comptime_int) void {
-    comptime {
-        @compileError(std.fmt.comptimePrint("Invalid {s} frequency: {}; must be {s} {}", .{
-            name, util.fmt_frequency(actual),
-            dir,  util.fmt_frequency(limit),
-        }));
-    }
-}
-
 pub fn print_config(comptime config: Parsed_Config, writer: anytype) !void {
     try writer.writeAll("\nXOSC\n");
-    try writer.writeAll(std.fmt.comptimePrint("   Startup:    {} cycles\n", .{ config.xosc.startup_delay_cycles }));
-    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{ comptime util.fmt_frequency(config.xosc.frequency_hz) }));
-    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{ config.xosc.period_ns }));
+    try writer.writeAll(std.fmt.comptimePrint("   Startup:    {} cycles\n", .{config.xosc.startup_delay_cycles}));
+    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{config.xosc.frequency}));
+    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{config.xosc.frequency.period_ns()}));
 
     try writer.writeAll("\nROSC\n");
     switch (config.rosc.params.range) {
@@ -924,9 +844,9 @@ pub fn print_config(comptime config: Parsed_Config, writer: anytype) !void {
             try writer.writeAll(std.fmt.comptimePrint("   Drive {}:  {s}\n", .{ i, @tagName(s) }));
         },
     }
-    try writer.writeAll(std.fmt.comptimePrint("   Divisor:   {}\n", .{ config.rosc.params.divisor }));
-    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{ comptime util.fmt_frequency(config.rosc.frequency_hz) }));
-    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{ config.rosc.period_ns }));
+    try writer.writeAll(std.fmt.comptimePrint("   Divisor:   {}\n", .{config.rosc.params.divisor}));
+    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{config.rosc.frequency}));
+    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{config.rosc.frequency.period_ns()}));
 
     try writer.writeAll("\nSys PLL\n");
     try print_pll_config(config.sys_pll, writer);
@@ -935,13 +855,13 @@ pub fn print_config(comptime config: Parsed_Config, writer: anytype) !void {
     try print_pll_config(config.usb_pll, writer);
 
     inline for (0.., config.gpin) |i, gpin| {
-        try writer.writeAll(std.fmt.comptimePrint("\nGPIN{}\n", .{ i }));
-        try writer.writeAll(std.fmt.comptimePrint("   Pad:       {s}\n", .{ @tagName(gpin.pad) }));
-        try writer.writeAll(std.fmt.comptimePrint("   Invert:    {}\n", .{ gpin.invert }));
-        try writer.writeAll(std.fmt.comptimePrint("   Hyst:      {}\n", .{ gpin.hysteresis }));
-        try writer.writeAll(std.fmt.comptimePrint("   Term:      {s}\n", .{ @tagName(gpin.maintenance) }));
-        try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{ comptime util.fmt_frequency(gpin.frequency_hz) }));
-        try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{ gpin.period_ns }));
+        try writer.writeAll(std.fmt.comptimePrint("\nGPIN{}\n", .{i}));
+        try writer.writeAll(std.fmt.comptimePrint("   Pad:       {s}\n", .{@tagName(gpin.pad)}));
+        try writer.writeAll(std.fmt.comptimePrint("   Invert:    {}\n", .{gpin.invert}));
+        try writer.writeAll(std.fmt.comptimePrint("   Hyst:      {}\n", .{gpin.hysteresis}));
+        try writer.writeAll(std.fmt.comptimePrint("   Term:      {s}\n", .{@tagName(gpin.maintenance)}));
+        try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{gpin.frequency}));
+        try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{gpin.frequency.period_ns()}));
     }
 
     try writer.writeAll("\nRef\n");
@@ -951,16 +871,16 @@ pub fn print_config(comptime config: Parsed_Config, writer: anytype) !void {
     try print_generic_clock_generator_config(config.sys, writer);
 
     try writer.writeAll("\nMicrotick\n");
-    try writer.writeAll(std.fmt.comptimePrint("   Source:    {s}\n", .{ @tagName(config.microtick.source) }));
-    try writer.writeAll(std.fmt.comptimePrint("   WD Cycles: {}\n", .{ config.microtick.watchdog_cycles }));
-    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{ comptime util.fmt_frequency(config.microtick.frequency_hz) }));
-    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{ config.microtick.period_ns }));
+    try writer.writeAll(std.fmt.comptimePrint("   Source:    {s}\n", .{@tagName(config.microtick.source)}));
+    try writer.writeAll(std.fmt.comptimePrint("   WD Cycles: {}\n", .{config.microtick.watchdog_cycles}));
+    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{config.microtick.frequency}));
+    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{config.microtick.frequency.period_ns()}));
 
     try writer.writeAll("\nTick\n");
-    try writer.writeAll(std.fmt.comptimePrint("   Source:    {s}\n", .{ @tagName(config.tick.source) }));
-    try writer.writeAll(std.fmt.comptimePrint("   Reload:    {}\n", .{ config.tick.reload_value }));
-    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{ comptime util.fmt_frequency(config.tick.frequency_hz) }));
-    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{ config.tick.period_ns }));
+    try writer.writeAll(std.fmt.comptimePrint("   Source:    {s}\n", .{@tagName(config.tick.source)}));
+    try writer.writeAll(std.fmt.comptimePrint("   Reload:    {}\n", .{config.tick.reload_value}));
+    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{config.tick.frequency}));
+    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{config.tick.frequency.period_ns()}));
 
     try writer.writeAll("\nUART/SPI\n");
     try print_generic_clock_generator_config(config.uart_spi, writer);
@@ -975,34 +895,32 @@ pub fn print_config(comptime config: Parsed_Config, writer: anytype) !void {
     try print_generic_clock_generator_config(config.rtc, writer);
 
     inline for (0.., config.gpout) |i, gpout| {
-        try writer.writeAll(std.fmt.comptimePrint("\nGPOUT{}\n", .{ i }));
-        try writer.writeAll(std.fmt.comptimePrint("   Pad:       {s}\n", .{ @tagName(gpout.pad) }));
-        try writer.writeAll(std.fmt.comptimePrint("   Invert:    {}\n", .{ gpout.invert }));
-        try writer.writeAll(std.fmt.comptimePrint("   Slew:      {s}\n", .{ @tagName(gpout.slew) }));
-        try writer.writeAll(std.fmt.comptimePrint("   Strength:  {s}\n", .{ @tagName(gpout.strength) }));
+        try writer.writeAll(std.fmt.comptimePrint("\nGPOUT{}\n", .{i}));
+        try writer.writeAll(std.fmt.comptimePrint("   Pad:       {s}\n", .{@tagName(gpout.pad)}));
+        try writer.writeAll(std.fmt.comptimePrint("   Invert:    {}\n", .{gpout.invert}));
+        try writer.writeAll(std.fmt.comptimePrint("   Slew:      {s}\n", .{@tagName(gpout.slew)}));
+        try writer.writeAll(std.fmt.comptimePrint("   Strength:  {s}\n", .{@tagName(gpout.strength)}));
         try print_generic_clock_generator_config(gpout.generator, writer);
     }
 }
 
 fn print_generic_clock_generator_config(comptime config: Generic_Clock_Generator_Config, writer: anytype) !void {
-    try writer.writeAll(std.fmt.comptimePrint("   Source:    {s}\n", .{ @tagName(config.source) }));
+    try writer.writeAll(std.fmt.comptimePrint("   Source:    {s}\n", .{@tagName(config.source)}));
     try writer.writeAll(std.fmt.comptimePrint("   Divisor:   {} + {}/256\n", .{ config.divisor_256ths >> 8, config.divisor_256ths & 0xFF }));
-    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{ comptime util.fmt_frequency(config.frequency_hz) }));
-    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{ config.period_ns }));
+    try writer.writeAll(std.fmt.comptimePrint("   Frequency: {}\n", .{config.frequency}));
+    try writer.writeAll(std.fmt.comptimePrint("   Period:    {} ns\n", .{config.frequency.period_ns()}));
 }
 
 fn print_pll_config(comptime config: Parsed_PLL_Config, writer: anytype) !void {
-    try writer.writeAll(std.fmt.comptimePrint("   Input Divisor:    {}\n", .{ config.vco.divisor }));
-    try writer.writeAll(std.fmt.comptimePrint("   VCO Multiplier:   {}\n", .{ config.vco.multiplier }));
-    try writer.writeAll(std.fmt.comptimePrint("   VCO Frequency:    {}\n", .{ comptime util.fmt_frequency(config.vco.frequency_hz) }));
-    try writer.writeAll(std.fmt.comptimePrint("   VCO Period:       {} ns\n", .{ config.vco.period_ns }));
-    try writer.writeAll(std.fmt.comptimePrint("   Output Divisor 1: {}\n", .{ config.output_divisor0 }));
-    try writer.writeAll(std.fmt.comptimePrint("   Output Divisor 2: {}\n", .{ config.output_divisor1 }));
-    try writer.writeAll(std.fmt.comptimePrint("   Output Frequency: {}\n", .{ comptime util.fmt_frequency(config.frequency_hz) }));
-    try writer.writeAll(std.fmt.comptimePrint("   Output Period:    {} ns\n", .{ config.period_ns }));
+    try writer.writeAll(std.fmt.comptimePrint("   Input Divisor:    {}\n", .{config.vco.divisor}));
+    try writer.writeAll(std.fmt.comptimePrint("   VCO Multiplier:   {}\n", .{config.vco.multiplier}));
+    try writer.writeAll(std.fmt.comptimePrint("   VCO Frequency:    {}\n", .{config.vco.frequency}));
+    try writer.writeAll(std.fmt.comptimePrint("   VCO Period:       {} ns\n", .{config.vco.frequency.period_ns()}));
+    try writer.writeAll(std.fmt.comptimePrint("   Output Divisor 1: {}\n", .{config.output_divisor0}));
+    try writer.writeAll(std.fmt.comptimePrint("   Output Divisor 2: {}\n", .{config.output_divisor1}));
+    try writer.writeAll(std.fmt.comptimePrint("   Output Frequency: {}\n", .{config.frequency}));
+    try writer.writeAll(std.fmt.comptimePrint("   Output Period:    {} ns\n", .{config.frequency.period_ns()}));
 }
-
-
 
 const PLL_Config_Change = struct {
     pll: *volatile reg_types.clk.PLL,
@@ -1015,7 +933,55 @@ const PLL_Config_Change = struct {
     enable_output_divisor: bool = false,
     shutdown: bool = false,
 
-    pub fn init(comptime self: PLL_Config_Change) void {
+    pub fn init(self: *PLL_Config_Change, parsed: Parsed_PLL_Config, old: ?Parsed_PLL_Config) void {
+        var cc: *Config_Change = undefined;
+        if (self.pll == peripherals.PLL_SYS) {
+            cc = @fieldParentPtr("sys_pll", self);
+        } else if (self.pll == peripherals.PLL_USB) {
+            cc = @fieldParentPtr("usb_pll", self);
+        } else unreachable;
+
+        if (parsed.frequency == .dc) {
+            if (old == null or old.?.frequency != .dc) {
+                self.shutdown = true;
+            }
+        } else if (old == null or !std.meta.eql(parsed, old.?)) {
+            if (old == null or old.?.frequency == .dc) {
+                if (cc.resets_to_clear == null) cc.resets_to_clear = .{};
+                if (self.pll == peripherals.PLL_SYS) {
+                    cc.resets_to_clear.?.pll_sys = true;
+                } else if (self.pll == peripherals.PLL_USB) {
+                    cc.resets_to_clear.?.pll_usb = true;
+                } else unreachable;
+                self.disable_output_divisor = true;
+                self.change_input_divisor = parsed.vco.divisor;
+                self.change_multiplier = parsed.vco.multiplier;
+                self.should_wait_for_stable = true;
+                self.change_output_divisor = .{
+                    .divisor1 = parsed.output_divisor0,
+                    .divisor2 = parsed.output_divisor1,
+                };
+                self.enable_output_divisor = true;
+            } else {
+                if (parsed.vco.divisor != old.?.vco.divisor) {
+                    self.change_input_divisor = parsed.vco.divisor;
+                    self.should_wait_for_stable = true;
+                }
+                if (parsed.vco.multiplier != old.?.vco.multiplier) {
+                    self.change_multiplier = parsed.vco.multiplier;
+                    self.should_wait_for_stable = true;
+                }
+                if (parsed.output_divisor0 != old.?.output_divisor0 or parsed.output_divisor1 != old.?.output_divisor1) {
+                    self.change_output_divisor = .{
+                        .divisor1 = parsed.output_divisor0,
+                        .divisor2 = parsed.output_divisor1,
+                    };
+                }
+            }
+        }
+    }
+
+    pub fn begin(comptime self: PLL_Config_Change) void {
         if (self.disable_output_divisor) {
             self.pll.power.write(.vco_startup);
         }
@@ -1058,11 +1024,7 @@ const Config_Change = struct {
     change_xosc_startup_delay_div256: ?u14 = null,
     start_xosc: bool = false,
 
-    change_rosc_divisor_early: ?ROSC_Divisor = null,
-    change_rosc_drive0: ?@TypeOf(peripherals.ROSC.drive0).Type = null,
-    change_rosc_drive1: ?@TypeOf(peripherals.ROSC.drive1).Type = null,
-    start_rosc: ?@TypeOf(peripherals.ROSC.control).Type = null,
-    change_rosc_divisor_late: ?ROSC_Divisor = null,
+    rosc: ?rosc.Params = null,
 
     wait_for_rosc_stable: bool = false,
     wait_for_xosc_stable: bool = false,
@@ -1090,39 +1052,430 @@ const Config_Change = struct {
     sys_pll: PLL_Config_Change = .{ .pll = peripherals.PLL_SYS },
     usb_pll: PLL_Config_Change = .{ .pll = peripherals.PLL_USB },
 
-    switch_sys_aux: ?std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.sys.control).Type, .aux_source).type = null,
+    switch_sys_aux: ?@TypeOf(peripherals.CLOCKS.sys.control.read().aux_source) = null,
     switch_sys_to_aux: bool = false,
     change_sys_divisor_late: ?u32 = null,
 
-    switch_ref_aux: ?std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.ref.control).Type, .aux_source).type = null,
+    switch_ref_aux: ?@TypeOf(peripherals.CLOCKS.ref.control.read().aux_source) = null,
     switch_ref_to_aux: bool = false,
     change_ref_divisor_late: ?reg_types.clk.Div123 = null,
 
-    enable_peri: ?std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.peri.control).Type, .source).type = null,
+    enable_peri: ?@TypeOf(peripherals.CLOCKS.peri.control.read().source) = null,
     change_usb_divisor: ?reg_types.clk.Div123 = null,
-    enable_usb: ?std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.usb.control).Type, .source).type = null,
+    enable_usb: ?@TypeOf(peripherals.CLOCKS.usb.control.read().source) = null,
     change_adc_divisor: ?reg_types.clk.Div123 = null,
-    enable_adc: ?std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.adc.control).Type, .source).type = null,
+    enable_adc: ?@TypeOf(peripherals.CLOCKS.adc.control.read().source) = null,
     change_rtc_divisor: ?u32 = null,
-    enable_rtc: ?std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.rtc.control).Type, .source).type = null,
+    enable_rtc: ?@TypeOf(peripherals.CLOCKS.rtc.control.read().source) = null,
 
     setup_gpout_slew: [4]?reg_types.io.Slew_Rate = .{ null, null, null, null },
     setup_gpout_strength: [4]?reg_types.io.Drive_Strength = .{ null, null, null, null },
     setup_gpout_io: [4]?enum { disabled, normal, inverted } = .{ null, null, null, null },
     change_gpout_divisor: [4]?u32 = .{ null, null, null, null },
-    change_gpout_control: [4]?std.meta.fieldInfo(reg_types.clk.GPOUT_Clock_Generator, .control).type = .{ null, null, null, null },
-    enable_gpout: [4]?std.meta.fieldInfo(reg_types.clk.GPOUT_Clock_Generator, .control).type = .{ null, null, null, null },
+    change_gpout_control: [4]?@TypeOf(peripherals.CLOCKS.gpout[0].control.read()) = .{ null, null, null, null },
+    enable_gpout: [4]?@TypeOf(peripherals.CLOCKS.gpout[0].control.read()) = .{ null, null, null, null },
 
     disable_microtick: bool = false,
     disable_systick: bool = false,
     change_microtick_divisor: ?u9 = null,
-    change_systick_source: ?std.meta.fieldInfo(@TypeOf(peripherals.SYSTICK.control_status).Type, .clock_source).type = null,
+    change_systick_source: ?@TypeOf(peripherals.SYSTICK.control_status.read().clock_source) = null,
     change_systick_reload: ?u24 = null,
     enable_systick: bool = false,
     enable_microtick: bool = false,
 
     stop_xosc: bool = false,
     stop_rosc: bool = false,
+
+    pub fn init(parsed: Parsed_Config, maybe_old: ?Parsed_Config) Config_Change {
+        var cc: Config_Change = .{};
+
+        if (maybe_old) |old| {
+            if (parsed.xosc.frequency != old.xosc.frequency) {
+                cc.stop_xosc = true;
+                if (parsed.xosc.frequency != .dc) {
+                    if (old.xosc.frequency == .dc or parsed.xosc.startup_delay_cycles != old.xosc.startup_delay_cycles) {
+                        cc.change_xosc_startup_delay_div256 = parsed.xosc.startup_delay_cycles / 256;
+                    }
+                    cc.start_xosc = true;
+                    cc.wait_for_xosc_stable = true;
+                }
+            }
+        } else if (parsed.xosc.frequency == .dc) {
+            cc.stop_xosc = true;
+        } else {
+            cc.change_xosc_startup_delay_div256 = parsed.xosc.startup_delay_cycles / 256;
+            cc.start_xosc = true;
+            cc.wait_for_xosc_stable = true;
+        }
+
+        if (parsed.rosc.frequency == .dc) {
+            if (maybe_old == null or maybe_old.?.rosc.frequency != .dc) {
+                cc.stop_rosc = true;
+            }
+        } else if (maybe_old == null or parsed.rosc.frequency != maybe_old.?.rosc.frequency or !std.meta.eql(parsed.rosc.params, maybe_old.?.rosc.params)) {
+            cc.rosc = parsed.rosc.params;
+            if (maybe_old == null or maybe_old.?.rosc.frequency == .dc) {
+                cc.wait_for_rosc_stable = true;
+            }
+        }
+
+        if (maybe_old) |old| {
+            cc.sys_pll.init(parsed.sys_pll, old.sys_pll);
+            cc.usb_pll.init(parsed.usb_pll, old.usb_pll);
+        } else {
+            cc.sys_pll.init(parsed.sys_pll, null);
+            cc.usb_pll.init(parsed.usb_pll, null);
+        }
+
+        if (maybe_old) |old| {
+            for (0.., parsed.gpin, old.gpin) |n, gpin, old_gpin| {
+                if (gpin.frequency == .dc) {
+                    if (old_gpin.frequency != .dc) {
+                        cc.setup_gpin_io[n] = .disabled;
+                    }
+                } else if (old_gpin.frequency == .dc) {
+                    cc.setup_gpin_io[n] = if (gpin.invert) .inverted else .normal;
+                    cc.setup_gpin_hysteresis[n] = gpin.hysteresis;
+                    cc.setup_gpin_maintenance[n] = gpin.maintenance;
+                } else {
+                    if (gpin.invert != old_gpin.invert) {
+                        cc.setup_gpin_io[n] = if (gpin.invert) .inverted else .normal;
+                    }
+                    if (gpin.hysteresis != old_gpin.hysteresis) {
+                        cc.setup_gpin_hysteresis[n] = gpin.hysteresis;
+                    }
+                    if (gpin.maintenance != old_gpin.maintenance) {
+                        cc.setup_gpin_maintenance[n] = gpin.maintenance;
+                    }
+                }
+            }
+        } else {
+            for (0.., parsed.gpin) |n, gpin| {
+                if (gpin.frequency == .dc) {
+                    cc.setup_gpin_io[n] = .disabled;
+                } else {
+                    cc.setup_gpin_io[n] = if (gpin.invert) .inverted else .normal;
+                    cc.setup_gpin_hysteresis[n] = gpin.hysteresis;
+                    cc.setup_gpin_maintenance[n] = gpin.maintenance;
+                }
+            }
+        }
+
+        if (maybe_old == null or parsed.ref.integer_divisor() != maybe_old.?.ref.integer_divisor()) {
+            cc.change_ref_divisor_late = parsed.ref.integer_divisor();
+        }
+        const old_ref_source = if (maybe_old) |old| old.ref.source else switch (parsed.ref.source) {
+            .rosc => .xosc,
+            else => .rosc,
+        };
+        if (parsed.ref.source != old_ref_source) switch (parsed.ref.source) {
+            .rosc => {
+                cc.switch_ref_to_rosc = true;
+                cc.change_ref_divisor_mid = cc.change_ref_divisor_late;
+                cc.change_ref_divisor_late = null;
+            },
+            .xosc => {
+                cc.switch_ref_to_xosc = true;
+                cc.change_ref_divisor_mid = cc.change_ref_divisor_late;
+                cc.change_ref_divisor_late = null;
+            },
+            .usb_pll => {
+                if (parsed.xosc.frequency == .dc) {
+                    cc.switch_ref_to_rosc = true;
+                    if (cc.rosc == null and parsed.rosc.frequency == .dc) cc.rosc = .default;
+                } else {
+                    cc.switch_ref_to_xosc = true;
+                }
+                cc.switch_ref_aux = .pll_usb;
+                cc.switch_ref_to_aux = true;
+            },
+            .gpin0 => {
+                if (parsed.xosc.frequency == .dc) {
+                    cc.switch_ref_to_rosc = true;
+                    if (cc.rosc == null and parsed.rosc.frequency == .dc) cc.rosc = .default;
+                } else {
+                    cc.switch_ref_to_xosc = true;
+                }
+                cc.switch_ref_aux = .gpin0;
+                cc.switch_ref_to_aux = true;
+            },
+            .gpin1 => {
+                if (parsed.xosc.frequency == .dc) {
+                    cc.switch_ref_to_rosc = true;
+                    if (cc.rosc == null and parsed.rosc.frequency == .dc) cc.rosc = .default;
+                } else {
+                    cc.switch_ref_to_xosc = true;
+                }
+                cc.switch_ref_aux = .gpin1;
+                cc.switch_ref_to_aux = true;
+            },
+            else => unreachable,
+        };
+
+        if (parsed.sys.source == .ref) {
+            if (maybe_old == null or maybe_old.?.sys.source != .ref) {
+                cc.switch_sys_to_ref = true;
+            }
+            if (maybe_old == null or maybe_old.?.sys.divisor_256ths != parsed.sys.divisor_256ths) {
+                cc.change_sys_divisor_ref = parsed.sys.divisor_256ths;
+            }
+        } else {
+            if (maybe_old == null or parsed.sys.source != maybe_old.?.sys.source) {
+                cc.switch_sys_to_ref = true;
+                cc.switch_sys_aux = switch (parsed.sys.source) {
+                    .sys_pll => .pll_sys,
+                    .usb_pll => .pll_usb,
+                    .rosc => .rosc,
+                    .xosc => .xosc,
+                    .gpin0 => .gpin0,
+                    .gpin1 => .gpin1,
+                    else => unreachable,
+                };
+                cc.switch_sys_to_aux = true;
+            }
+            if (maybe_old == null or maybe_old.?.sys.divisor_256ths != parsed.sys.divisor_256ths) {
+                cc.change_sys_divisor_late = parsed.sys.divisor_256ths;
+            }
+        }
+
+        if (parsed.microtick.frequency == .dc) {
+            if (maybe_old == null or maybe_old.?.microtick.frequency != .dc) {
+                cc.disable_microtick = true;
+            }
+        } else {
+            std.debug.assert(parsed.microtick.source == .ref);
+            if (maybe_old) |old| {
+                if (old.microtick.frequency == .dc or old.microtick.watchdog_cycles != parsed.microtick.watchdog_cycles) {
+                    cc.change_microtick_divisor = parsed.microtick.watchdog_cycles;
+                }
+                if (old.microtick.frequency == .dc) {
+                    cc.enable_microtick = true;
+                }
+            } else {
+                cc.change_microtick_divisor = parsed.microtick.watchdog_cycles;
+                cc.enable_microtick = true;
+            }
+        }
+
+        if (parsed.tick.frequency == .dc) {
+            if (maybe_old == null or maybe_old.?.tick.frequency != .dc) {
+                cc.disable_systick = true;
+            }
+        } else if (maybe_old) |old| {
+            if (old.tick.frequency == .dc or old.tick.source != parsed.tick.source) {
+                cc.change_systick_source = switch (parsed.tick.source) {
+                    .sys => .clk_sys,
+                    .microtick => .watchdog_tick,
+                    else => unreachable,
+                };
+            }
+            if (old.tick.frequency == .dc or old.tick.reload_value != parsed.tick.reload_value) {
+                cc.change_systick_reload = parsed.tick.reload_value;
+            }
+            if (old.tick.frequency == .dc) {
+                cc.enable_systick = true;
+            }
+        } else {
+            cc.change_systick_source = switch (parsed.tick.source) {
+                .sys => .clk_sys,
+                .microtick => .watchdog_tick,
+                else => unreachable,
+            };
+            cc.change_systick_reload = parsed.tick.reload_value;
+            cc.enable_systick = true;
+        }
+
+        if (parsed.uart_spi.frequency == .dc) {
+            if (maybe_old == null or maybe_old.?.uart_spi.frequency != .dc) {
+                cc.disable_peri = true;
+            }
+        } else if (maybe_old == null or maybe_old.?.uart_spi.frequency == .dc or maybe_old.?.uart_spi.source != parsed.uart_spi.source) {
+            cc.enable_peri = switch (parsed.uart_spi.source) {
+                .sys => .clk_sys,
+                .sys_pll => .pll_sys,
+                .usb_pll => .pll_usb,
+                .rosc => .rosc,
+                .xosc => .xosc,
+                .gpin0 => .gpin0,
+                .gpin1 => .gpin1,
+                else => unreachable,
+            };
+        }
+
+        if (parsed.usb.frequency == .dc) {
+            if (maybe_old == null or maybe_old.?.usb.frequency != .dc) {
+                cc.disable_usb = true;
+            }
+        } else if (maybe_old) |old| {
+            if (old.usb.frequency == .dc or old.usb.integer_divisor() != parsed.usb.integer_divisor()) {
+                cc.change_usb_divisor = parsed.usb.integer_divisor();
+            }
+            if (old.usb.frequency == .dc or old.usb.source != parsed.usb.source) {
+                cc.enable_usb = switch (parsed.usb.source) {
+                    .sys_pll => .pll_sys,
+                    .usb_pll => .pll_usb,
+                    .rosc => .rosc,
+                    .xosc => .xosc,
+                    .gpin0 => .gpin0,
+                    .gpin1 => .gpin1,
+                    else => unreachable,
+                };
+            }
+        } else {
+            cc.change_usb_divisor = parsed.usb.integer_divisor();
+            cc.enable_usb = switch (parsed.usb.source) {
+                .sys_pll => .pll_sys,
+                .usb_pll => .pll_usb,
+                .rosc => .rosc,
+                .xosc => .xosc,
+                .gpin0 => .gpin0,
+                .gpin1 => .gpin1,
+                else => unreachable,
+            };
+        }
+
+        if (parsed.adc.frequency == .dc) {
+            if (maybe_old == null or maybe_old.?.adc.frequency != .dc) {
+                cc.disable_adc = true;
+            }
+        } else if (maybe_old) |old| {
+            if (old.adc.frequency == .dc or old.adc.integer_divisor() != parsed.adc.integer_divisor()) {
+                cc.change_adc_divisor = parsed.adc.integer_divisor();
+            }
+            if (old.adc.frequency == .dc or old.adc.source != parsed.adc.source) {
+                cc.enable_adc = switch (parsed.adc.source) {
+                    .sys_pll => .pll_sys,
+                    .usb_pll => .pll_usb,
+                    .rosc => .rosc,
+                    .xosc => .xosc,
+                    .gpin0 => .gpin0,
+                    .gpin1 => .gpin1,
+                    else => unreachable,
+                };
+            }
+        } else {
+            cc.change_adc_divisor = parsed.adc.integer_divisor();
+            cc.enable_adc = switch (parsed.adc.source) {
+                .sys_pll => .pll_sys,
+                .usb_pll => .pll_usb,
+                .rosc => .rosc,
+                .xosc => .xosc,
+                .gpin0 => .gpin0,
+                .gpin1 => .gpin1,
+                else => unreachable,
+            };
+        }
+
+        if (parsed.rtc.frequency == .dc) {
+            if (maybe_old == null or maybe_old.?.rtc.frequency != .dc) {
+                cc.disable_rtc = true;
+            }
+        } else if (maybe_old) |old| {
+            if (old.rtc.frequency == .dc or old.rtc.divisor_256ths != parsed.rtc.divisor_256ths) {
+                cc.change_rtc_divisor = parsed.rtc.divisor_256ths;
+            }
+            if (old.rtc.frequency == .dc or old.rtc.source != parsed.rtc.source) {
+                cc.enable_rtc = switch (parsed.rtc.source) {
+                    .sys_pll => .pll_sys,
+                    .usb_pll => .pll_usb,
+                    .rosc => .rosc,
+                    .xosc => .xosc,
+                    .gpin0 => .gpin0,
+                    .gpin1 => .gpin1,
+                    else => unreachable,
+                };
+            }
+        } else {
+            cc.change_rtc_divisor = parsed.rtc.divisor_256ths;
+            cc.enable_rtc = switch (parsed.rtc.source) {
+                .sys_pll => .pll_sys,
+                .usb_pll => .pll_usb,
+                .rosc => .rosc,
+                .xosc => .xosc,
+                .gpin0 => .gpin0,
+                .gpin1 => .gpin1,
+                else => unreachable,
+            };
+        }
+
+        if (maybe_old) |old| {
+            for (0.., parsed.gpout, old.gpout) |n, gpout, old_gpout| {
+                if (gpout.generator.frequency == .dc) {
+                    if (old_gpout.generator.frequency != .dc) {
+                        cc.disable_gpout[n] = true;
+                        cc.setup_gpout_io[n] = .disabled;
+                    }
+                } else {
+                    if (old_gpout.generator.frequency == .dc or gpout.generator.source != old_gpout.generator.source) {
+                        var ctrl: @TypeOf(peripherals.CLOCKS.gpout[0].control.read()) = .{
+                            .source = switch (gpout.generator.source) {
+                                .sys_pll => .pll_sys,
+                                .gpin0 => .gpin0,
+                                .gpin1 => .gpin1,
+                                .usb_pll => .pll_usb,
+                                .rosc => .rosc,
+                                .xosc => .xosc,
+                                .sys => .clk_sys,
+                                .usb => .clk_usb,
+                                .adc => .clk_adc,
+                                .rtc => .clk_rtc,
+                                .ref => .clk_ref,
+                                else => unreachable,
+                            },
+                        };
+                        cc.change_gpout_control[n] = ctrl;
+                        ctrl.enabled = true;
+                        cc.enable_gpout[n] = ctrl;
+                    }
+                    if (old_gpout.generator.frequency == .dc or gpout.generator.divisor_256ths != old_gpout.generator.divisor_256ths) {
+                        cc.change_gpout_divisor = gpout.generator.divisor_256ths;
+                    }
+                    if (old_gpout.generator.frequency == .dc or gpout.invert != old_gpout.invert) {
+                        cc.setup_gpout_io[n] = if (gpout.invert) .inverted else .normal;
+                    }
+                    if (old_gpout.generator.frequency == .dc or gpout.slew != old_gpout.slew) {
+                        cc.setup_gpout_slew[n] = gpout.slew;
+                    }
+                    if (old_gpout.generator.frequency == .dc or gpout.strength != old_gpout.strength) {
+                        cc.setup_gpout_strength[n] = gpout.strength;
+                    }
+                }
+            }
+        } else {
+            for (0.., parsed.gpout) |n, gpout| {
+                if (gpout.generator.frequency == .dc) {
+                    cc.disable_gpout[n] = true;
+                    cc.setup_gpout_io[n] = .disabled;
+                } else {
+                    var ctrl: @TypeOf(peripherals.CLOCKS.gpout[0].control.read()) = .{
+                        .source = switch (gpout.generator.source) {
+                            .sys_pll => .pll_sys,
+                            .gpin0 => .gpin0,
+                            .gpin1 => .gpin1,
+                            .usb_pll => .pll_usb,
+                            .rosc => .rosc,
+                            .xosc => .xosc,
+                            .sys => .clk_sys,
+                            .usb => .clk_usb,
+                            .adc => .clk_adc,
+                            .rtc => .clk_rtc,
+                            .ref => .clk_ref,
+                            else => unreachable,
+                        },
+                    };
+                    cc.change_gpout_divisor = gpout.generator.divisor_256ths;
+                    cc.change_gpout_control[n] = ctrl;
+                    ctrl.enabled = true;
+                    cc.enable_gpout[n] = ctrl;
+                    cc.setup_gpout_io[n] = if (gpout.invert) .inverted else .normal;
+                    cc.setup_gpout_slew[n] = gpout.slew;
+                    cc.setup_gpout_strength[n] = gpout.strength;
+                }
+            }
+        }
+
+        return cc;
+    }
 
     pub inline fn run(comptime self: Config_Change) void {
         if (self.resets_to_clear) |resets_to_clear| {
@@ -1135,20 +1488,8 @@ const Config_Change = struct {
         if (self.start_xosc) {
             peripherals.XOSC.control.modify(.{ .enabled = .enabled });
         }
-        if (self.change_rosc_divisor_early) |div| {
-            peripherals.ROSC.output_divisor.write(.{ .divisor = div });
-        }
-        if (self.change_rosc_drive0) |drive| {
-            peripherals.ROSC.drive0.write(drive);
-        }
-        if (self.change_rosc_drive1) |drive| {
-            peripherals.ROSC.drive1.write(drive);
-        }
-        if (self.start_rosc) |control_word| {
-            peripherals.ROSC.control.write(control_word);
-        }
-        if (self.change_rosc_divisor_late) |div| {
-            peripherals.ROSC.output_divisor.write(.{ .divisor = div });
+        if (self.rosc) |params| {
+            rosc.enable(params);
         }
         inline for (0.., self.disable_gpout) |n, disable| {
             if (disable) {
@@ -1190,7 +1531,7 @@ const Config_Change = struct {
                         .oe_override = .normal,
                         .input_override = .normal,
                     }),
-                    .normal   => peripherals.IO[io].control.modify(.{
+                    .normal => peripherals.IO[io].control.modify(.{
                         .func = .clock,
                         .oe_override = .force_low,
                         .input_override = .normal,
@@ -1204,10 +1545,7 @@ const Config_Change = struct {
             }
         }
         if (self.wait_for_rosc_stable) {
-            while (true) {
-                const status = peripherals.ROSC.status.read();
-                if (status.stable or !status.enabled) break;
-            }
+            rosc.wait_for_stable();
         }
         if (self.wait_for_xosc_stable) {
             while (true) {
@@ -1236,8 +1574,8 @@ const Config_Change = struct {
         if (self.change_sys_divisor_ref) |div| {
             peripherals.CLOCKS.sys.divisor.write(.{ .divisor = div });
         }
-        self.sys_pll.init();
-        self.usb_pll.init();
+        self.sys_pll.begin();
+        self.usb_pll.begin();
         self.sys_pll.wait_for_stable();
         self.usb_pll.wait_for_stable();
         if (self.switch_sys_aux) |aux_src| {
@@ -1303,14 +1641,7 @@ const Config_Change = struct {
                 .enabled = true,
             });
         }
-        inline for (0..,
-            self.setup_gpout_slew,
-            self.setup_gpout_strength,
-            self.setup_gpout_io,
-            self.change_gpout_divisor,
-            self.change_gpout_control,
-            self.enable_gpout
-        ) |n, maybe_slew, maybe_strength, maybe_io_mode, maybe_div, maybe_ctrl, maybe_enable| {
+        inline for (0.., self.setup_gpout_slew, self.setup_gpout_strength, self.setup_gpout_io, self.change_gpout_divisor, self.change_gpout_control, self.enable_gpout) |n, maybe_slew, maybe_strength, maybe_io_mode, maybe_div, maybe_ctrl, maybe_enable| {
             if (maybe_div) |div| {
                 peripherals.CLOCKS.gpout[n].divisor.write(div);
             }
@@ -1342,7 +1673,7 @@ const Config_Change = struct {
                         .output_override = .normal,
                         .oe_override = .normal,
                     }),
-                    .normal   => peripherals.IO[io].control.modify(.{
+                    .normal => peripherals.IO[io].control.modify(.{
                         .func = .clock,
                         .output_override = .normal,
                         .oe_override = .force_high,
@@ -1392,317 +1723,29 @@ const Config_Change = struct {
     }
 
     fn set_glitchless_ref_source(comptime source: anytype) void {
-        const ControlSource = std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.ref.control).Type, .source).type;
-        const StatusSource = std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.ref.status).Type, .source).type;
+        const ControlSource = @TypeOf(peripherals.CLOCKS.ref.control.read().source);
+        const StatusSource = @TypeOf(peripherals.CLOCKS.ref.status.read().source);
         peripherals.CLOCKS.ref.control.modify(.{
-            .source = std.enums.nameCast(ControlSource, source),
+            .source = @field(ControlSource, @tagName(source)),
         });
-        const expected_source = std.enums.nameCast(StatusSource, source);
+        const expected_source = @field(StatusSource, @tagName(source));
         while (peripherals.CLOCKS.ref.status.read().source != expected_source) {}
     }
 
     fn set_glitchless_sys_source(comptime source: anytype) void {
-        const ControlSource = std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.sys.control).Type, .source).type;
-        const StatusSource = std.meta.fieldInfo(@TypeOf(peripherals.CLOCKS.sys.status).Type, .source).type;
+        const ControlSource = @TypeOf(peripherals.CLOCKS.sys.control.read().source);
+        const StatusSource = @TypeOf(peripherals.CLOCKS.sys.status.read().source);
         peripherals.CLOCKS.sys.control.modify(.{
-            .source = std.enums.nameCast(ControlSource, source),
+            .source = @field(ControlSource, @tagName(source)),
         });
-        const expected_source = std.enums.nameCast(StatusSource, source);
+        const expected_source = @field(StatusSource, @tagName(source));
         while (peripherals.CLOCKS.sys.status.read().source != expected_source) {}
     }
 };
 
-const ROSC_Divisor = std.meta.fieldInfo(@TypeOf(peripherals.ROSC.output_divisor).Type, .divisor).type;
-fn encode_rosc_divisor(comptime divisor: comptime_int) ROSC_Divisor {
-    return switch (divisor) {
-        1...31 => @enumFromInt(0xAA0 + divisor),
-        32 => .div32,
-    };
-}
-
 pub fn init() void {
-    const ch = comptime change: {
-        var cc = Config_Change {};
-        const config = get_config();
-
-        if (config.xosc.frequency_hz == 0) {
-            cc.stop_xosc = true;
-        } else {
-            cc.change_xosc_startup_delay_div256 = config.xosc.startup_delay_cycles / 256;
-            cc.start_xosc = true;
-            cc.wait_for_xosc_stable = true;
-        }
-
-        if (config.rosc.frequency_hz == 0) {
-            cc.stop_rosc = true;
-        } else {
-            cc.change_rosc_divisor_early = encode_rosc_divisor(config.rosc.params.divisor);
-            cc.start_rosc = .{ .enabled = .enabled };
-            switch (config.rosc.params.range) {
-                .low => |drive| {
-                    cc.start_rosc.?.range = .low;
-                    cc.change_rosc_drive0 = .{
-                        .stage0 = drive[0],
-                        .stage1 = drive[1],
-                        .stage2 = drive[2],
-                        .stage3 = drive[3],
-                    };
-                    cc.change_rosc_drive1 = .{
-                        .stage4 = drive[4],
-                        .stage5 = drive[5],
-                        .stage6 = drive[6],
-                        .stage7 = drive[7],
-                    };
-                },
-                .medium => |drive| {
-                    cc.start_rosc.?.range = .medium;
-                    cc.change_rosc_drive0 = .{
-                        .stage0 = drive[0],
-                        .stage1 = drive[1],
-                        .stage2 = drive[2],
-                        .stage3 = drive[3],
-                    };
-                    cc.change_rosc_drive1 = .{
-                        .stage4 = drive[4],
-                        .stage5 = drive[5],
-                    };
-                },
-                .high => |drive| {
-                    cc.start_rosc.?.range = .high;
-                    cc.change_rosc_drive0 = .{
-                        .stage0 = drive[0],
-                        .stage1 = drive[1],
-                        .stage2 = drive[2],
-                        .stage3 = drive[3],
-                    };
-                    cc.change_rosc_drive1 = .{};
-                },
-            }
-            cc.wait_for_rosc_stable = true;
-        }
-
-        if (config.sys_pll.frequency_hz == 0) {
-            cc.sys_pll.shutdown = true;
-        } else {
-            if (cc.resets_to_clear) |*resets_to_clear| {
-                resets_to_clear.pll_sys = true;
-            } else {
-                cc.resets_to_clear = .{ .pll_sys = true };
-            }
-            cc.sys_pll.disable_output_divisor = true;
-            cc.sys_pll.change_input_divisor = config.sys_pll.vco.divisor;
-            cc.sys_pll.change_multiplier = config.sys_pll.vco.multiplier;
-            cc.sys_pll.should_wait_for_stable = true;
-            cc.sys_pll.change_output_divisor = .{
-                .divisor1 = config.sys_pll.output_divisor0,
-                .divisor2 = config.sys_pll.output_divisor1,
-            };
-            cc.sys_pll.enable_output_divisor = true;
-        }
-
-        if (config.usb_pll.frequency_hz == 0) {
-            cc.usb_pll.shutdown = true;
-        } else {
-            if (cc.resets_to_clear) |*resets_to_clear| {
-                resets_to_clear.pll_usb = true;
-            } else {
-                cc.resets_to_clear = .{ .pll_usb = true };
-            }
-            cc.usb_pll.disable_output_divisor = true;
-            cc.usb_pll.change_input_divisor = config.usb_pll.vco.divisor;
-            cc.usb_pll.change_multiplier = config.usb_pll.vco.multiplier;
-            cc.usb_pll.should_wait_for_stable = true;
-            cc.usb_pll.change_output_divisor = .{
-                .divisor1 = config.usb_pll.output_divisor0,
-                .divisor2 = config.usb_pll.output_divisor1,
-            };
-            cc.usb_pll.enable_output_divisor = true;
-        }
-
-        for (0.., config.gpin) |n, gpin| {
-            if (gpin.frequency_hz == 0) {
-                cc.setup_gpin_io[n] = .disabled;
-            } else {
-                cc.setup_gpin_io[n] = if (gpin.invert) .inverted else .normal;
-                cc.gpin_hysteresis[n] = gpin.hysteresis;
-                cc.setup_gpin_maintenance[n] = gpin.maintenance;
-            }
-        }
-
-        switch (config.ref.source) {
-            .rosc => {
-                cc.switch_ref_to_rosc = true;
-                cc.change_ref_divisor_mid = config.ref.integer_divisor();
-            },
-            .xosc => {
-                cc.switch_ref_to_xosc = true;
-                cc.change_ref_divisor_mid = config.ref.integer_divisor();
-            },
-            .usb_pll => {
-                if (config.xosc.frequency_hz > 0) {
-                    cc.switch_ref_to_xosc = true;
-                } else {
-                    cc.switch_ref_to_rosc = true;
-                }
-                cc.switch_ref_aux = .pll_usb;
-                cc.switch_ref_to_aux = true;
-                cc.change_ref_divisor_late = config.ref.integer_divisor();
-            },
-            .gpin0 => {
-                if (config.xosc.frequency_hz > 0) {
-                    cc.switch_ref_to_xosc = true;
-                } else {
-                    cc.switch_ref_to_rosc = true;
-                }
-                cc.switch_ref_aux = .gpin0;
-                cc.switch_ref_to_aux = true;
-                cc.change_ref_divisor_late = config.ref.integer_divisor();
-            },
-            .gpin1 => {
-                if (config.xosc.frequency_hz > 0) {
-                    cc.switch_ref_to_xosc = true;
-                } else {
-                    cc.switch_ref_to_rosc = true;
-                }
-                cc.switch_ref_aux = .gpin1;
-                cc.switch_ref_to_aux = true;
-                cc.change_ref_divisor_late = config.ref.integer_divisor();
-            },
-            else => unreachable,
-        }
-
-        if (config.sys.source == .ref) {
-            cc.switch_sys_to_ref = true;
-            cc.change_sys_divisor_ref = config.sys.divisor_256ths;
-        } else {
-            cc.switch_sys_to_ref = true;
-            cc.switch_sys_aux = switch (config.sys.source) {
-                .sys_pll => .pll_sys,
-                .usb_pll => .pll_usb,
-                .rosc => .rosc,
-                .xosc => .xosc,
-                .gpin0 => .gpin0,
-                .gpin1 => .gpin1,
-                else => unreachable,
-            };
-            cc.switch_sys_to_aux = true;
-            cc.change_sys_divisor_late = config.sys.divisor_256ths;
-        }
-
-        if (config.microtick.frequency_hz == 0) {
-            cc.disable_microtick = true;
-        } else {
-            std.debug.assert(config.microtick.source == .ref);
-            cc.change_microtick_divisor = config.microtick.watchdog_cycles;
-            cc.enable_microtick = true;
-        }
-
-        if (config.tick.frequency_hz == 0) {
-            cc.disable_systick = true;
-        } else {
-            cc.change_systick_source = switch (config.tick.source) {
-                .sys => .clk_sys,
-                .microtick => .watchdog_tick,
-                else => unreachable,
-            };
-            cc.change_systick_reload = config.tick.reload_value;
-            cc.enable_systick = true;
-        }
-
-        if (config.uart_spi.frequency_hz == 0) {
-            cc.disable_peri = true;
-        } else {
-            cc.enable_peri = switch (config.uart_spi.source) {
-                .sys => .clk_sys,
-                .sys_pll => .pll_sys,
-                .usb_pll => .pll_usb,
-                .rosc => .rosc,
-                .xosc => .xosc,
-                .gpin0 => .gpin0,
-                .gpin1 => .gpin1,
-                else => unreachable,
-            };
-        }
-
-        if (config.usb.frequency_hz == 0) {
-            cc.disable_usb = true;
-        } else {
-            cc.change_usb_divisor = config.usb.integer_divisor();
-            cc.enable_usb = switch (config.usb.source) {
-                .sys_pll => .pll_sys,
-                .usb_pll => .pll_usb,
-                .rosc => .rosc,
-                .xosc => .xosc,
-                .gpin0 => .gpin0,
-                .gpin1 => .gpin1,
-                else => unreachable,
-            };
-        }
-
-        if (config.adc.frequency_hz == 0) {
-            cc.disable_adc = true;
-        } else {
-            cc.change_adc_divisor = config.adc.integer_divisor();
-            cc.enable_adc = switch (config.adc.source) {
-                .sys_pll => .pll_sys,
-                .usb_pll => .pll_usb,
-                .rosc => .rosc,
-                .xosc => .xosc,
-                .gpin0 => .gpin0,
-                .gpin1 => .gpin1,
-                else => unreachable,
-            };
-        }
-
-        if (config.rtc.frequency_hz == 0) {
-            cc.disable_rtc = true;
-        } else {
-            cc.change_rtc_divisor = config.rtc.divisor_256ths;
-            cc.enable_rtc = switch (config.rtc.source) {
-                .sys_pll => .pll_sys,
-                .usb_pll => .pll_usb,
-                .rosc => .rosc,
-                .xosc => .xosc,
-                .gpin0 => .gpin0,
-                .gpin1 => .gpin1,
-                else => unreachable,
-            };
-        }
-
-        for (0.., config.gpout) |n, gpout| {
-            if (gpout.generator.frequency_hz == 0) {
-                cc.disable_gpout[n] = true;
-                cc.setup_gpout_io[n] = .disabled;
-            } else {
-                var ctrl: std.meta.fieldInfo(reg_types.clk.GPOUT_Clock_Generator, .control).type = .{
-                    .source = switch (gpout.generator.source) {
-                        .sys_pll => .pll_sys,
-                        .gpin0 => .gpin0,
-                        .gpin1 => .gpin1,
-                        .usb_pll => .pll_usb,
-                        .rosc => .rosc,
-                        .xosc => .xosc,
-                        .sys => .clk_sys,
-                        .usb => .clk_usb,
-                        .adc => .clk_adc,
-                        .rtc => .clk_rtc,
-                        .ref => .clk_ref,
-                        else => unreachable,
-                    },
-                };
-                cc.change_gpout_divisor = gpout.generator.divisor_256ths;
-                cc.change_gpout_control[n] = ctrl;
-                ctrl.enabled = true;
-                cc.enable_gpout[n] = ctrl;
-                cc.setup_gpout_io[n] = if (gpout.invert) .inverted else .normal;
-                cc.setup_gpout_slew[n] = gpout.slew;
-                cc.setup_gpout_strength[n] = gpout.strength;
-            }
-        }
-
-        break :change cc;
-    };
-    ch.run();
+    const change: Config_Change = comptime .init(get_config(), null);
+    change.run();
 }
 
 pub fn apply_config(comptime config: anytype, comptime previous_config: anytype) void {
@@ -1712,22 +1755,214 @@ pub fn apply_config(comptime config: anytype, comptime previous_config: anytype)
 }
 
 fn apply_parsed_config(comptime parsed: Parsed_Config, comptime old: Parsed_Config) void {
-    _ = old;
-    _ = parsed;
-    comptime change: {
-        const cc = Config_Change {};
-
-        // TODO
-
-        break :change cc;
-    }.run();
+    const change: Config_Change = comptime .init(parsed, old);
+    change.run();
 }
+
+// TODO read runtime Parsed_Config from registers
+// TODO apply runtime Parsed_Config
+
+pub const rosc = struct {
+    pub const Params = struct {
+        range: union(enum) {
+            low: [8]Drive_Strength,
+            medium: [6]Drive_Strength,
+            high: [4]Drive_Strength,
+        },
+        divisor: u6, // 1 - 32
+
+        pub const default: Params = .{
+            .range = .{ .low = .{
+                .@"1x", .@"1x", .@"1x", .@"1x",
+                .@"1x", .@"1x", .@"1x", .@"1x",
+            } },
+            .divisor = 16,
+        };
+    };
+
+    // warning: this will cause a lockup if currently being used for the sys clk
+    pub fn disable() void {
+        peripherals.ROSC.control.modify(.{
+            .enabled = .disabled,
+        });
+    }
+
+    pub fn enable(comptime params: Params) void {
+        const ctrl = peripherals.ROSC.control.read();
+
+        const final_divisor = encode_divisor(params.divisor);
+
+        if (ctrl.enabled != .enabled) {
+            configure_drive_strength(params, false);
+
+            peripherals.ROSC.output_divisor.write(.{ .divisor = final_divisor });
+
+            peripherals.ROSC.control.write(.{
+                .range = switch (params.range) {
+                    .low => .low,
+                    .medium => .medium,
+                    .high => .high,
+                },
+                .enabled = .enabled,
+            });
+        } else if (switch (ctrl.range) {
+            .low => false,
+            .medium => params.range == .low,
+            .high => params.range == .low or params.range == .medium,
+            else => true,
+        }) {
+            peripherals.ROSC.output_divisor.write(.{ .divisor = comptime encode_divisor(32) });
+            peripherals.ROSC.control.write(.{
+                .range = switch (params.range) {
+                    .low => .low,
+                    .medium => .medium,
+                    .high => .high,
+                },
+                .enabled = .enabled,
+            });
+
+            configure_drive_strength(params, true);
+
+            peripherals.ROSC.output_divisor.write(.{ .divisor = final_divisor });
+        } else {
+            peripherals.ROSC.output_divisor.write(.{ .divisor = comptime encode_divisor(16) });
+
+            configure_drive_strength(params, true);
+
+            switch (params.range) {
+                .low => {},
+                .medium => if (ctrl.range == .low) {
+                    peripherals.ROSC.control.write(.{
+                        .range = .medium,
+                        .enabled = .enabled,
+                    });
+                },
+                .high => {
+                    if (ctrl.range == .low) {
+                        peripherals.ROSC.control.write(.{
+                            .range = .medium,
+                            .enabled = .enabled,
+                        });
+                        peripherals.ROSC.control.write(.{
+                            .range = .high,
+                            .enabled = .enabled,
+                        });
+                    } else if (ctrl.range == .medium) {
+                        peripherals.ROSC.control.write(.{
+                            .range = .high,
+                            .enabled = .enabled,
+                        });
+                    }
+                },
+            }
+
+            peripherals.ROSC.output_divisor.write(.{ .divisor = final_divisor });
+        }
+    }
+
+    fn configure_drive_strength(comptime params: Params, comptime gradual: bool) void {
+        comptime var drive: [8]Drive_Strength = undefined;
+        comptime switch (params.range) {
+            .low => |stages| @memcpy(&drive, &stages),
+            inline else => |stages| {
+                var min_drive_strength: Drive_Strength = .@"1x";
+                for (stages) |stage| {
+                    if (@backingInt(stage) > @backingInt(min_drive_strength)) {
+                        min_drive_strength = stage;
+                    }
+                }
+                const num_default_stages = drive.len - stages.len;
+                @memset(drive[0..num_default_stages], min_drive_strength);
+                @memcpy(drive[num_default_stages..], &stages);
+            },
+        };
+
+        if (gradual) {
+            while (true) {
+                var drive0 = peripherals.ROSC.drive0.read();
+                if (drive0.stage0 != drive[0]) {
+                    drive0.stage0 = next_drive_strength(drive0.stage0, drive[0]);
+                } else if (drive0.stage1 != drive[1]) {
+                    drive0.stage1 = next_drive_strength(drive0.stage1, drive[1]);
+                } else if (drive0.stage2 != drive[2]) {
+                    drive0.stage2 = next_drive_strength(drive0.stage2, drive[2]);
+                } else if (drive0.stage3 != drive[3]) {
+                    drive0.stage3 = next_drive_strength(drive0.stage3, drive[3]);
+                } else break;
+                peripherals.ROSC.drive0.write(drive0);
+            }
+
+            while (true) {
+                var drive1 = peripherals.ROSC.drive1.read();
+                if (drive1.stage4 != drive[4]) {
+                    drive1.stage4 = next_drive_strength(drive1.stage4, drive[4]);
+                } else if (drive1.stage5 != drive[5]) {
+                    drive1.stage5 = next_drive_strength(drive1.stage5, drive[5]);
+                } else if (drive1.stage6 != drive[6]) {
+                    drive1.stage6 = next_drive_strength(drive1.stage6, drive[6]);
+                } else if (drive1.stage7 != drive[7]) {
+                    drive1.stage7 = next_drive_strength(drive1.stage7, drive[7]);
+                } else break;
+                peripherals.ROSC.drive1.write(drive1);
+            }
+        } else {
+            peripherals.ROSC.drive0.write(.{
+                .stage0 = drive[0],
+                .stage1 = drive[1],
+                .stage2 = drive[2],
+                .stage3 = drive[3],
+            });
+            peripherals.ROSC.drive1.write(.{
+                .stage4 = drive[4],
+                .stage5 = drive[5],
+                .stage6 = drive[6],
+                .stage7 = drive[7],
+            });
+        }
+    }
+
+    fn next_drive_strength(current: Drive_Strength, target: Drive_Strength) Drive_Strength {
+        if (@backingInt(current) < @backingInt(target)) {
+            return switch (current) {
+                .@"1x" => .@"2x",
+                .@"2x" => .@"3x",
+                .@"3x" => .@"4x",
+                else => unreachable,
+            };
+        } else if (@backingInt(current) > @backingInt(target)) {
+            return switch (current) {
+                .@"2x" => .@"1x",
+                .@"3x" => .@"2x",
+                .@"4x" => .@"3x",
+                else => unreachable,
+            };
+        }
+        return target;
+    }
+
+    pub fn wait_for_stable() void {
+        while (true) {
+            const status = peripherals.ROSC.status.read();
+            if (status.stable or !status.enabled) break;
+        }
+    }
+
+    const Drive_Strength = reg_types.clk.ROSC_Stage_Drive_Strength;
+    const Divisor = @TypeOf(peripherals.ROSC.output_divisor.read().divisor);
+
+    fn encode_divisor(divisor: u6) Divisor {
+        return switch (divisor) {
+            1...31 => @fromBackingInt(@intCast(0xAA0 + @as(u12, divisor))),
+            else => .div32,
+        };
+    }
+};
 
 const timing = @import("timing.zig");
 const resets = @import("resets.zig");
-const util = @import("microbe").util;
 const peripherals = @import("peripherals.zig");
 const reg_types = @import("reg_types.zig");
 const Pad_ID = @import("../rp2040.zig").Pad_ID;
 const root = @import("root");
+const microbe = @import("microbe");
 const std = @import("std");

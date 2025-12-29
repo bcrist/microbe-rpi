@@ -1,0 +1,12 @@
+.program progA
+.origin 0
+nop
+nop
+nop
+nop
+
+.program progB
+.origin 2
+nop
+nop
+nop

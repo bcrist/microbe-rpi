@@ -15,21 +15,21 @@ pub const Config = struct {
 };
 
 pub fn get_port(comptime pad: Pad_ID) Port_ID {
-    return if (@intFromEnum(pad) < 32) .gpio else .qspi;
+    return if (@backingInt(pad) < 32) .gpio else .qspi;
 }
 
-pub const get_ports = defaults.gpio.get_ports;
+pub const get_ports = microbe.get_ports;
 
 pub fn get_offset(comptime pad: Pad_ID) comptime_int {
-    const raw = @intFromEnum(pad);
+    const raw = @backingInt(pad);
     return if (raw < 32) raw else raw - 32;
 }
 
-pub const get_pads_in_port = defaults.gpio.get_pads_in_port;
+pub const get_pads_in_port = microbe.get_pads_in_port;
 
 pub fn configure(comptime pads: []const Pad_ID, config: Config) void {
     inline for (pads) |pad| {
-        const n = @intFromEnum(pad);
+        const n = @backingInt(pad);
         if (n < 30) {
             configure_internal(&peripherals.PADS.gpio[n], config);
         } else switch (pad) {
@@ -78,28 +78,28 @@ pub fn ensure_init(comptime pads: []const Pad_ID) void {
     }
 }
 
-pub fn set_functions(comptime pads: []const Pad_ID, comptime functions: anytype) void {
+pub fn set_functions(comptime pads: []const Pad_ID, comptime functions: @EnumLiteral()) void {
     inline for (pads, functions) |pad, function| {
         set_function(pad, function);
     }
 }
 
-pub fn set_function_all(comptime pads: []const Pad_ID, comptime function: anytype) void {
+pub fn set_function_all(comptime pads: []const Pad_ID, comptime function: @EnumLiteral()) void {
     inline for (pads) |pad| {
         set_function(pad, function);
     }
 }
 
-pub fn set_function(comptime pad: Pad_ID, comptime function: anytype) void {
-    const n = @intFromEnum(pad);
+pub fn set_function(comptime pad: Pad_ID, comptime function: @EnumLiteral()) void {
+    const n = @backingInt(pad);
     if (n < 30) {
-        const func = comptime std.enums.nameCast(io.IO_Function, function);
+        const func = comptime @field(io.IO_Function, @tagName(function));
         peripherals.IO[n].control.modify(.{ .func = func });
     } else {
-        const func = comptime std.enums.nameCast(io.QSPI_Function, function);
+        const func = comptime @field(io.QSPI_Function, @tagName(function));
         switch (pad) {
             .SCLK => peripherals.IO_QSPI.sclk.control.modify(.{ .func = func }),
-            .SS  => peripherals.IO_QSPI.ss.control.modify(.{ .func = func }),
+            .SS => peripherals.IO_QSPI.ss.control.modify(.{ .func = func }),
             .SD0 => peripherals.IO_QSPI.sd[0].control.modify(.{ .func = func }),
             .SD1 => peripherals.IO_QSPI.sd[1].control.modify(.{ .func = func }),
             .SD2 => peripherals.IO_QSPI.sd[2].control.modify(.{ .func = func }),
@@ -224,22 +224,22 @@ pub fn modify_output_port_enables(comptime port: Port_ID, bits_to_clear: Port_Da
     }
 }
 
-pub const read_input = defaults.gpio.read_input;
-pub const read_output = defaults.gpio.read_output;
-pub const write_output = defaults.gpio.write_output;
-pub const set_outputs = defaults.gpio.set_outputs;
-pub const clear_outputs = defaults.gpio.clear_ouputs;
-pub const toggle_outputs = defaults.gpio.toggle_outputs;
-pub const read_output_enable = defaults.gpio.read_output_enable;
-pub const write_output_enable = defaults.gpio.write_output_enable;
-pub const set_output_enables = defaults.gpio.set_output_enables;
-pub const clear_output_enables = defaults.gpio.clear_output_enables;
-pub const toggle_output_enables = defaults.gpio.toggle_output_enables;
+pub const read_input = microbe.read_input;
+pub const read_output = microbe.read_output;
+pub const write_output = microbe.write_output;
+pub const set_outputs = microbe.set_outputs;
+pub const clear_outputs = microbe.clear_ouputs;
+pub const toggle_outputs = microbe.toggle_outputs;
+pub const read_output_enable = microbe.read_output_enable;
+pub const write_output_enable = microbe.write_output_enable;
+pub const set_output_enables = microbe.set_output_enables;
+pub const clear_output_enables = microbe.clear_output_enables;
+pub const toggle_output_enables = microbe.toggle_output_enables;
 
 const resets = @import("resets.zig");
 const peripherals = @import("peripherals.zig");
 const Pad_ID = chip.Pad_ID;
 const io = chip.reg_types.io;
 const chip = @import("../rp2040.zig");
-const defaults = @import("microbe_internal");
+const microbe = @import("microbe");
 const std = @import("std");

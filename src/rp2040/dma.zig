@@ -13,9 +13,8 @@ pub const Channel = enum(u4) {
     channel11 = 11,
 };
 
-
 pub fn abort_channel(comptime channel: Channel) void {
-    const ch = @intFromEnum(channel);
+    const ch = @backingInt(channel);
     const mask = @as(u32, 1) << ch;
     const bitmap: chip.reg_types.dma.Channel_Bitmap = @bitCast(mask);
 

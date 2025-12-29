@@ -1,7 +1,7 @@
 pub const base_name = "RP2350B";
 pub const core_name = "ARM Cortex-M33 with FPU";
 
-pub const Pad_ID = enum (u8) {
+pub const Pad_ID = enum(u8) {
     // GPIO0 = 0, // pin 2
     // GPIO1 = 1, // pin 3
     // GPIO2 = 2, // pin 4

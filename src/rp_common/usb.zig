@@ -1,7 +1,7 @@
 comptime {
     // The clock config parser will check to make sure the frequency is close enough to 48MHz,
     // we just want to verify that it's enabled at all:
-    if (clocks.get_config().usb.frequency_hz == 0) {
+    if (clocks.get_config().usb.frequency == .dc) {
         @compileError("USB frequency should be set to 48 MHz");
     }
 }
@@ -21,8 +21,8 @@ pub fn init() void {
     });
 
     peripherals.USB_DEV.control.write(.{ .enabled = true, .mode = .device });
-    peripherals.USB_DEV.power.write(.{ .vbus_detect = .{ .override_value = true }});
-    peripherals.USB_DEV.power.write(.{ .vbus_detect = .{ .override_value = true, .override_enabled = true }});
+    peripherals.USB_DEV.power.write(.{ .vbus_detect = reg_types.usb.Signal_Override{ .override_value = true } });
+    peripherals.USB_DEV.power.write(.{ .vbus_detect = reg_types.usb.Signal_Override{ .override_value = true, .override_enabled = true } });
 
     // Note that we're not actually enabling NVIC's USBCTRL_IRQ since we just check these from the main loop:
     peripherals.USB_DEV.interrupts.enable.write(.{
@@ -31,6 +31,7 @@ pub fn init() void {
         .buffer_transfer_complete = true,
         .connection_state = true,
         .suspend_state = true,
+        .start_of_frame = true,
     });
 
     peripherals.USB_DEV.sie_control.write(.{
@@ -42,15 +43,21 @@ pub fn init() void {
 }
 
 pub fn deinit() void {
+    peripherals.USB_DEV.sie_control.modify(.{
+        .enable_pullups = false,
+    });
+
+    peripherals.USB_DEV.control.write(.{ .enabled = false, .mode = .device });
+
     resets.hold_in_reset(.usbctrl);
 }
 
 pub fn handle_bus_reset() void {
     stalled_or_waiting = 0;
     for (0..16) |ep| {
-        get_buffer_control_0(.{ .ep = @intCast(ep), .dir = .in }).write(.{});
+        get_buffer_control_0(.{ .ep = @intCast(ep), .dir = .in }).rt.write(.{});
     }
-    peripherals.USB_DEV.buffer_transfer_complete.raw = ~@as(u32, 0);
+    peripherals.USB_DEV.buffer_transfer_complete.rt.raw = ~@as(u32, 0);
     peripherals.USB_DEV.sie_status.clear_bits(.bus_reset_detected);
     peripherals.USB_DEV.address.write(0);
 }
@@ -68,6 +75,8 @@ pub fn poll_events() Events {
         .suspended = true,
         .setup_packet_received = true,
     });
+
+    const frame_number: ?u11 = if (s.start_of_frame) peripherals.USB_DEV.frame_number.read().frame_number else null;
 
     var state_change: ?microbe.usb.State = null;
 
@@ -101,16 +110,16 @@ pub fn poll_events() Events {
     const stall_nak = peripherals.USB_DEV.stall_nak_interrupt_status.read();
     if (stall_nak.ep0.in) {
         log.debug("ep0 in stall/nak", .{});
-        peripherals.USB_DEV.stall_nak_interrupt_status.write(.{ .ep0 = .{ .in = true }});
+        peripherals.USB_DEV.stall_nak_interrupt_status.write(.{ .ep0 = reg_types.usb.Endpoint_IO_Bitmap{ .in = true } });
     }
 
     if (stall_nak.ep0.out) {
         log.debug("ep0 out stall/nak", .{});
-        peripherals.USB_DEV.stall_nak_interrupt_status.write(.{ .ep0 = .{ .out = true }});
+        peripherals.USB_DEV.stall_nak_interrupt_status.write(.{ .ep0 = reg_types.usb.Endpoint_IO_Bitmap{ .out = true } });
     }
 
     if (s.setup_request) {
-        peripherals.USB_DEV.ep_abort.set_bits(.{ .ep0 = .{ .in = true, .out = true }});
+        peripherals.USB_DEV.ep_abort.set_bits(.{ .ep0 = reg_types.usb.Endpoint_IO_Bitmap{ .in = true, .out = true } });
         if (peripherals.USB_BUF.buffer_control.ep0.device.in0.read().transfer_pending) {
             while (!peripherals.USB_DEV.ep_abort_complete.read().ep0.in) {}
             peripherals.USB_BUF.buffer_control.ep0.device.in0.write(.{});
@@ -122,7 +131,7 @@ pub fn poll_events() Events {
             peripherals.USB_BUF.buffer_control.ep0.device.out0.write(.{});
             log.debug("ep0 out aborted", .{});
         }
-        peripherals.USB_DEV.ep_abort.clear_bits(.{ .ep0 = .{ .in = true, .out = true }});
+        peripherals.USB_DEV.ep_abort.clear_bits(.{ .ep0 = reg_types.usb.Endpoint_IO_Bitmap{ .in = true, .out = true } });
     }
 
     return .{
@@ -130,11 +139,12 @@ pub fn poll_events() Events {
         .buffer_ready = s.buffer_transfer_complete or stalled_or_waiting != 0,
         .bus_reset = s.bus_reset,
         .setup_request = s.setup_request,
+        .frame_number = frame_number,
     };
 }
 
 pub fn get_setup_packet() Setup_Packet {
-    const raw: packed struct (u64) {
+    const raw: packed struct(u64) {
         low: u32,
         high: u32,
     } = .{
@@ -155,7 +165,7 @@ pub fn configure_endpoint(ed: descriptor.Endpoint) void {
     const buffer_base = @intFromPtr(&peripherals.USB_BUF.buffer[buffer]);
     const base_offset: u16 = @intCast(buffer_base - dpram_base);
 
-    get_endpoint_control(ed.address).write(.{
+    get_endpoint_control(ed.address).rt.write(.{
         .buffer_base = @intCast(@shrExact(base_offset, 6)),
         .transfer_kind = ed.transfer_kind,
         .enable_buffer_interrupt = true,
@@ -164,7 +174,7 @@ pub fn configure_endpoint(ed: descriptor.Endpoint) void {
 }
 
 pub fn buffer_iterator() Buffer_Iterator {
-    const raw = peripherals.USB_DEV.buffer_transfer_complete.raw | stalled_or_waiting;
+    const raw = peripherals.USB_DEV.buffer_transfer_complete.rt.raw | stalled_or_waiting;
     return .{
         .bitmap = raw,
         .next_index = if (raw == 0) 32 else @ctz(raw),
@@ -200,7 +210,7 @@ const Buffer_Iterator = struct {
 
         clear_buffer_transfer_complete_flag(ep_address);
 
-        const buf: reg_types.usb.Device_Buffer_Control_0 = get_buffer_control_0(ep_address).read();
+        const buf: reg_types.usb.Device_Buffer_Control_0 = get_buffer_control_0(ep_address).rt.read();
 
         return .{
             .address = ep_address,
@@ -230,11 +240,11 @@ pub fn fill_buffer_in(ep: endpoint.Index, offset: isize, data: []const u8) void 
     const buffer = get_buffer_data(ep_address);
     @memcpy(buffer[offset_usize..].ptr, adjusted_data);
 
-    log.debug("{X:0>8}: {}", .{ @intFromPtr(buffer), std.fmt.fmtSliceHexLower(@volatileCast(buffer)) });
+    log.debug("{X:0>8}: {X}", .{ @intFromPtr(buffer), @volatileCast(buffer) });
 }
 
 pub fn start_transfer_in(ep: endpoint.Index, len: usize, pid: PID, last_buffer: bool) void {
-    const ep_address = .{ .ep = ep, .dir = .in };
+    const ep_address: endpoint.Address = .{ .ep = ep, .dir = .in };
 
     const bc = get_buffer_control_0(ep_address);
     var bc_value: @TypeOf(bc.*).Type = .{
@@ -243,17 +253,17 @@ pub fn start_transfer_in(ep: endpoint.Index, len: usize, pid: PID, last_buffer: 
         .full = true,
     };
     if (last_buffer) bc_value.final_transfer = true;
-    bc.write(bc_value);
+    bc.rt.write(bc_value);
 
     // At max clk_sys, 3 cycles is sufficient to ensure our config was written correctly,
     // and adding .transfer_pending below takes 1 cycle, so we just need 2 more:
     asm volatile (
         \\nop
         \\nop
-    ::: "memory"); // dirtying "memory" ensures LLVM can't hoist bc_value.transfer_pending = true above the original bc.write
+        ::: .{ .memory = true }); // dirtying "memory" ensures LLVM can't hoist bc_value.transfer_pending = true above the original bc.write
 
     bc_value.transfer_pending = true;
-    bc.write(bc_value);
+    bc.rt.write(bc_value);
 
     stalled_or_waiting &= ~endpoint_address_mask(ep_address);
 }
@@ -268,17 +278,17 @@ pub fn start_transfer_out(ep: endpoint.Index, len: usize, pid: PID, last_buffer:
         .full = false,
     };
     if (last_buffer) bc_value.final_transfer = true;
-    bc.write(bc_value);
+    bc.rt.write(bc_value);
 
     // At max clk_sys, 3 cycles is sufficient to ensure our config was written correctly,
     // and adding .transfer_pending below takes 1 cycle, so we just need 2 more:
     asm volatile (
         \\nop
         \\nop
-    ::: "memory"); // dirtying "memory" ensures LLVM can't hoist bc_value.transfer_pending = true above the original bc.write
+        ::: .{ .memory = true }); // dirtying "memory" ensures LLVM can't hoist bc_value.transfer_pending = true above the original bc.write
 
     bc_value.transfer_pending = true;
-    bc.write(bc_value);
+    bc.rt.write(bc_value);
 
     stalled_or_waiting &= ~endpoint_address_mask(ep_address);
 }
@@ -291,13 +301,13 @@ pub fn start_stall(address: endpoint.Address) void {
             .out => peripherals.USB_DEV.ep0_stall_arm.set_bits(.out),
         }
     }
-    get_buffer_control_0(address).write(.{ .send_stall = true });
+    get_buffer_control_0(address).rt.write(.{ .send_stall = true });
     stalled_or_waiting |= endpoint_address_mask(address);
 }
 
 pub fn start_nak(address: endpoint.Address) void {
     log.debug("ep{} {s} nakking", .{ address.ep, @tagName(address.dir) });
-    get_buffer_control_0(address).write(.{});
+    get_buffer_control_0(address).rt.write(.{});
     stalled_or_waiting |= endpoint_address_mask(address);
 }
 
@@ -305,7 +315,7 @@ fn get_buffer_data(ep_address: endpoint.Address) *volatile [64]u8 {
     if (ep_address.ep == 0) {
         return &peripherals.USB_BUF.buffer[0];
     } else {
-        const ec: reg_types.usb.Device_Endpoint_Control = get_endpoint_control(ep_address).read();
+        const ec: reg_types.usb.Device_Endpoint_Control = get_endpoint_control(ep_address).rt.read();
         const buffer_index: usize = ec.buffer_base;
         const buffer_offset: usize = buffer_index * 64;
         return @ptrFromInt(@intFromPtr(peripherals.USB_BUF) + buffer_offset);
@@ -377,7 +387,7 @@ fn endpoint_address_mask(ep_address: endpoint.Address) u32 {
 
 fn clear_buffer_transfer_complete_flag(ep_address: endpoint.Address) void {
     const mask = endpoint_address_mask(ep_address);
-    chip.clear_register_bits(&peripherals.USB_DEV.buffer_transfer_complete.raw, mask);
+    chip.atomic_clear_register_bits(&peripherals.USB_DEV.buffer_transfer_complete.rt.raw, mask);
 }
 
 const log = std.log.scoped(.usb);

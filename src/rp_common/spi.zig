@@ -1,3 +1,5 @@
+// TODO rework this for std.Io.Reader/Writer and std.fifo.LinearFifo removal
+
 pub const Data_Bits = reg_types.spi.Data_Bits;
 pub const Format = reg_types.spi.Format;
 
@@ -29,6 +31,8 @@ pub const Controller_Config = struct {
 
 pub fn Controller(comptime config: Controller_Config) type {
     return comptime blk: {
+        @setEvalBranchQuota(10_000);
+
         var want_spi0 = false;
         var want_spi1 = false;
         var want_dma = false;
@@ -44,7 +48,7 @@ pub fn Controller(comptime config: Controller_Config) type {
         }
         pads = pads ++ [_]Pad_ID{config.sck};
         output_pads = output_pads ++ [_]Pad_ID{config.sck};
-        
+
         if (config.tx) |tx| {
             switch (tx) {
                 .GPIO3, .GPIO7, .GPIO19, .GPIO23 => want_spi0 = true,
@@ -103,7 +107,7 @@ pub fn Controller(comptime config: Controller_Config) type {
             @compileError("RX and TX may not use the same DMA channel");
         }
 
-        if (config.clocks.uart_spi.frequency_hz == 0) {
+        if (config.clocks.uart_spi.frequency == .dc) {
             @compileError("SPI clock not configured!");
         }
 
@@ -121,11 +125,11 @@ pub fn Controller(comptime config: Controller_Config) type {
         // SSPFSSOUT = CS
         // nSSPOE is disconnected internally
 
-        const spi_clk = config.clocks.uart_spi.frequency_hz;
-        if (spi_clk > config.clocks.sys.frequency_hz) {
+        const spi_clk = config.clocks.uart_spi.frequency;
+        if (spi_clk.hz() > config.clocks.sys.frequency.hz()) {
             @compileError(std.fmt.comptimePrint("System clock must be at least {} for SPI clock of {}", .{
-                util.fmt_frequency(spi_clk),
-                util.fmt_frequency(spi_clk),
+                config.clocks.sys.frequency,
+                spi_clk,
             }));
         }
 
@@ -137,16 +141,16 @@ pub fn Controller(comptime config: Controller_Config) type {
 
         for (1..128) |p| {
             const prescale = 256 - 2 * p;
-            const prescaled_frequency_hz = util.div_round(spi_clk, prescale);
-            const divisor = std.math.clamp(util.div_round(prescaled_frequency_hz, config.bit_rate), 1, 256);
-            const actual_bit_rate = util.div_round(spi_clk, prescale * divisor);
+            const prescaled_frequency = spi_clk.divide(prescale);
+            const divisor = std.math.clamp(prescaled_frequency.divisor_ratio(.init_hz(config.bit_rate)), 1, 256);
+            const actual_bit_rate = spi_clk.divide(prescale * divisor).hz_comptime();
 
             if (best) |prev| {
                 const new_error = @abs(actual_bit_rate - config.bit_rate);
                 const old_error = @abs(prev.actual_bit_rate - config.bit_rate);
                 if (new_error >= old_error) continue;
             }
-            
+
             best = .{
                 .prescale = prescale,
                 .divisor = divisor,
@@ -185,11 +189,11 @@ pub fn Controller(comptime config: Controller_Config) type {
         };
 
         const Errors = struct {
-            const Read             = if (config.rx == null) error { Unimplemented } else error {};
-            const Read_Nonblocking = if (config.rx == null) error { Unimplemented } else error{ Would_Block };
+            const Read = if (config.rx == null) error{Unimplemented} else error{};
+            const Read_Nonblocking = if (config.rx == null) error{Unimplemented} else error{Would_Block};
 
-            const Write             = if (config.tx == null) error { Unimplemented } else error {};
-            const Write_Nonblocking = if (config.tx == null) error { Unimplemented } else error { Would_Block };
+            const Write = if (config.tx == null) error{Unimplemented} else error{};
+            const Write_Nonblocking = if (config.tx == null) error{Unimplemented} else error{Would_Block};
         };
 
         const Rx = rx: {
@@ -224,16 +228,16 @@ pub fn Controller(comptime config: Controller_Config) type {
             pub const Data_Type = Data;
 
             pub const Read_Error = Errors.Read;
-            pub const Reader = std.io.Reader(*Rx, Read_Error, Rx.read_blocking);
+            pub const Reader = std.Io.Reader(*Rx, Read_Error, Rx.read_blocking);
 
             pub const Read_Error_Nonblocking = Errors.Read_Nonblocking;
-            pub const Reader_Nonblocking = std.io.Reader(*Rx, Read_Error_Nonblocking, Rx.read_nonblocking);
+            pub const Reader_Nonblocking = std.Io.Reader(*Rx, Read_Error_Nonblocking, Rx.read_nonblocking);
 
             pub const Write_Error = Errors.Write;
-            pub const Writer = std.io.Writer(*Tx, Write_Error, Tx.write_blocking);
+            pub const Writer = std.Io.Writer(*Tx, Write_Error, Tx.write_blocking);
 
             pub const Write_Error_Nonblocking = Errors.Write_Nonblocking;
-            pub const Writer_Nonblocking = std.io.Writer(*Tx, Write_Error_Nonblocking, Tx.write_nonblocking);
+            pub const Writer_Nonblocking = std.Io.Writer(*Tx, Write_Error_Nonblocking, Tx.write_nonblocking);
 
             pub fn init() Self {
                 { // ensure nothing we need is still in reset:
@@ -251,7 +255,7 @@ pub fn Controller(comptime config: Controller_Config) type {
                 validation.pads.reserve(config.sck, config.name ++ ".SCK");
                 if (config.tx) |tx| {
                     validation.pads.reserve(tx, config.name ++ ".TX");
-                } 
+                }
                 if (config.rx) |rx| {
                     validation.pads.reserve(rx, config.name ++ ".RX");
                 }
@@ -322,7 +326,7 @@ pub fn Controller(comptime config: Controller_Config) type {
                 validation.pads.release(config.sck, config.name ++ ".SCK");
                 if (config.tx) |tx| {
                     validation.pads.release(tx, config.name ++ ".TX");
-                } 
+                }
                 if (config.rx) |rx| {
                     validation.pads.release(rx, config.name ++ ".RX");
                 }
@@ -380,7 +384,6 @@ pub fn Controller(comptime config: Controller_Config) type {
                 self.rxi.handle_interrupt(status);
                 self.txi.handle_interrupt(status);
             }
-
         };
     };
 }
@@ -859,7 +862,6 @@ fn Interrupt_Tx(comptime Data_Type: type, comptime periph: *volatile reg_types.s
         inline fn fifo_full() bool {
             return !periph.status.read().tx_fifo_not_full;
         }
-
     };
 }
 

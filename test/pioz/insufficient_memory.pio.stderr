@@ -1,0 +1,7 @@
+17 │    nop
+18 │    nop
+19 │
+20 │.program prog2
+21 │    nop
+22 │    nop
+20:1    Insufficient free program memory; 17 instructions required, but largest unused block is 15 instructions

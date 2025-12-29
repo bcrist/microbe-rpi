@@ -5,7 +5,7 @@
 //!     * Sending commands and reading data from TDO never blocks
 //!     * PIO FIFO servicing happens from main loop
 
-pub const State = enum (u8) {
+pub const State = enum(u8) {
     unknown = 0x10,
     reset = 0x11,
     idle = 0x12,
@@ -25,11 +25,11 @@ pub const State = enum (u8) {
     ir_update = 0xF,
 
     pub fn is_dr(self: State) bool {
-        return (@intFromEnum(self) & 0xF8) == 0;
+        return (@backingInt(self) & 0xF8) == 0;
     }
 
     pub fn is_ir(self: State) bool {
-        return (@intFromEnum(self) & 0xF8) == 8;
+        return (@backingInt(self) & 0xF8) == 8;
     }
 };
 
@@ -57,7 +57,7 @@ pub fn Builder(comptime buffer_len: comptime_int) type {
 
         pub fn apply(self: *@This(), jtag: anytype) !void {
             if (@typeInfo(@TypeOf(jtag)) != .pointer) {
-                @compileError("JTAG interface must be passed by pointer"); 
+                @compileError("JTAG interface must be passed by pointer");
             }
             try self.flush();
             if (jtag.out.available() < self.len) return error.InsufficientSpace;
@@ -72,7 +72,7 @@ pub fn Builder(comptime buffer_len: comptime_int) type {
             if (self.wip_count > 0) try self.flush();
             var new_wip_delay: u32 = cycles + self.wip_delay;
             while (new_wip_delay > std.math.maxInt(u10)) {
-                try self.push(@bitCast(Command {
+                try self.push(@bitCast(Command{
                     .delay = std.math.maxInt(u10),
                     .bits = 0,
                 }));
@@ -214,7 +214,7 @@ pub fn Builder(comptime buffer_len: comptime_int) type {
                 try self.flush();
             }
             self.wip_push_isr = with_input;
-            const Int = std.meta.Int(.unsigned, @bitSizeOf(T));
+            const Int = @Int(.unsigned, @bitSizeOf(T));
             var bits_remaining: u32 = @bitSizeOf(T);
             var value_remaining = util.to_int(Int, value);
             while (bits_remaining > 1) : (bits_remaining -= 1) {
@@ -288,7 +288,7 @@ pub fn Builder(comptime buffer_len: comptime_int) type {
         pub fn flush(self: *@This()) !void {
             if (self.wip_delay == 0 and self.wip_count == 0) return;
             try self.append(.{ .tms = @intFromBool(self.wip_push_isr and (self.wip_count % 32) != 0) });
-            try self.push(@bitCast(Command {
+            try self.push(@bitCast(Command{
                 .delay = self.wip_delay,
                 .bits = self.wip_count,
                 .b0 = self.wip_bits[0],
@@ -298,7 +298,7 @@ pub fn Builder(comptime buffer_len: comptime_int) type {
                 var remaining: []const Out_Bits_4 = self.wip_bits[2..];
                 var remaining_bits: u32 = self.wip_count - 8;
                 while (remaining_bits >= 16) {
-                    try self.push(@bitCast(Out_Bits_16 {
+                    try self.push(@bitCast(Out_Bits_16{
                         .b0 = remaining[0],
                         .b4 = remaining[1],
                         .b8 = remaining[2],
@@ -330,7 +330,7 @@ pub fn Builder(comptime buffer_len: comptime_int) type {
     };
 }
 
-const Out_Bits_16 = packed struct (u32) {
+const Out_Bits_16 = packed struct(u32) {
     b0: Out_Bits_4,
     b4: Out_Bits_4,
     b8: Out_Bits_4,
@@ -344,7 +344,7 @@ const Out_Bits_16 = packed struct (u32) {
     };
 };
 
-const Out_Bits_4 = packed struct (u8) {
+const Out_Bits_4 = packed struct(u8) {
     b0: Out_Bit,
     b1: Out_Bit,
     b2: Out_Bit,
@@ -358,7 +358,7 @@ const Out_Bits_4 = packed struct (u8) {
     };
 };
 
-const Out_Bit = packed struct (u2) {
+const Out_Bit = packed struct(u2) {
     tms: u1,
     tdi: u1 = 0,
 
@@ -368,7 +368,7 @@ const Out_Bit = packed struct (u2) {
     };
 };
 
-const Command = packed struct (u32) {
+const Command = packed struct(u32) {
     delay: u10,
     bits: u6,
     b0: Out_Bits_4,
@@ -442,7 +442,6 @@ pub fn JTAG(comptime config: Config) type {
         fn write_tx_fifo(val: u32) void {
             _ = val;
         }
-
     };
 }
 
@@ -498,7 +497,7 @@ pub fn FIFO(comptime T: type, comptime len: comptime_int) type {
 const util = struct {
     pub inline fn to_int(comptime T: type, value: anytype) T {
         return switch (@typeInfo(@TypeOf(value))) {
-            .@"enum" => @intFromEnum(value),
+            .@"enum" => @backingInt(value),
             .pointer => @intFromPtr(value),
             else => @bitCast(value),
         };

@@ -1,33 +1,37 @@
-pub fn main() !void {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
 
-    var arg_iter = try std.process.argsWithAllocator(arena.allocator());
+    var arg_iter = try init.minimal.args.iterateAllocator(arena);
     defer arg_iter.deinit();
-    _ = arg_iter.next(); // exe name
+    std.debug.assert(arg_iter.skip());
     const input_path = arg_iter.next() orelse return error.ExpectedInputPath;
     const output_path = arg_iter.next() orelse return error.ExpectedOutputPath;
 
-    const file_contents = try std.fs.cwd().readFileAlloc(arena.allocator(), input_path, 1_000_000_000);
+    while (arg_iter.next()) |arg| {
+        log.err("Unrecognized command line argument: {q}", .{arg});
+    }
+
+    const file_contents = try std.Io.Dir.cwd().readFileAlloc(init.io, input_path, arena, .unlimited);
 
     if (file_contents.len < 252) {
-        log.err("input binary too small; expected >= 252 bytes in {s}", .{ input_path });
+        log.err("input binary too small; expected >= 252 bytes in {s}", .{input_path});
         return error.InvalidBinary;
     }
 
     const raw_boot2 = file_contents[0..252];
-    const crc = std.hash.crc.Crc32Mpeg2.hash(raw_boot2);
-    var crc_stream = std.io.fixedBufferStream(file_contents[252..256]);
+    const crc_impl = std.hash.crc.@"CRC-32/MPEG-2";
+    const crc = crc_impl.hash(raw_boot2);
+    var crc_reader = std.Io.Reader.fixed(file_contents[252..256]);
 
-    const previous_crc = try crc_stream.reader().readInt(u32, .little);
+    const previous_crc = try crc_reader.takeInt(u32, .little);
     if (previous_crc != crc) {
         log.info("Replacing boot2 checksum: {X} -> {X}", .{ previous_crc, crc });
     }
 
-    crc_stream.reset();
-    try crc_stream.writer().writeInt(u32, crc, .little);
+    var crc_writer = std.Io.Writer.fixed(file_contents[252..256]);
+    try crc_writer.writeInt(u32, crc, .little);
 
-    try std.fs.cwd().writeFile(.{
+    try std.Io.Dir.cwd().writeFile(init.io, .{
         .sub_path = output_path,
         .data = file_contents,
     });

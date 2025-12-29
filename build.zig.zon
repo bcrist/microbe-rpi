@@ -1,8 +1,8 @@
 .{
     .name = .microbe_rpi,
     .fingerprint = 0xe0f40745f894cb19,
-    .version = "0.1.0",
-    .minimum_zig_version = "0.15.2",
+    .version = "0.2.0",
+    .minimum_zig_version = "0.17.0",
     .paths = .{
         "src",
         "tools",
@@ -11,9 +11,16 @@
         "license",
     },
     .dependencies = .{
-        .microbe = .{
-            .url = "git+https://github.com/bcrist/microbe#fda63402e4f2bbdb6247a555c47c0300d929193b",
-            .hash = "microbe-0.1.0-91y7fK5UAwCPYTCeFptwwi4mlSHpqh2UqDXGQP3RKicP",
+        .microbe_core = .{
+            .path = "../microbe-core",
+        },
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c?ref=2.0.2#c11030012dc325d446474d17b78c242fd1d622ec",
+            .hash = "translate_c-2.0.2-Q_BUWvBNBwBgPKQJPblip6M7AHNK_IPNPmyv4rSIQMQc",
+        },
+        .console_helper = .{
+            .url = "git+https://codeberg.org/bcrist/zig-consolehelper#a00cb28c6540bebc4ea4cf3f5b31fbb773aa5064",
+            .hash = "console_helper-0.4.2-19g4E51KAAD7eGxNSDdb87cAXJL8oZYzJ-ynf3lmQ7MY",
         },
     },
 }

@@ -1,0 +1,29 @@
+.program movrx
+.pio_version rp2350
+.fifo putget
+
+.wrap_target
+    put y
+    put 0
+    put 1
+    put 2
+    put 3
+
+    get y
+    get 0
+    get 1
+    get 2
+    get 3
+
+    mov rxfifo[y], isr
+    mov rxfifo[0], isr
+    mov rxfifo[1], isr
+    mov rxfifo[2], isr
+    mov rxfifo[3], isr
+
+    mov osr, rxfifo[y]
+    mov osr, rxfifo[0]
+    mov osr, rxfifo[1]
+    mov osr, rxfifo[2]
+    mov osr, rxfifo[3]
+.wrap

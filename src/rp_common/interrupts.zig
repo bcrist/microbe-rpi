@@ -2,17 +2,17 @@ pub const Exception = chip.reg_types.Exception;
 pub const Interrupt = chip.reg_types.Interrupt;
 
 pub const Handler = extern union {
-    C: *const fn () callconv(.C) void,
-    Naked: *const fn () callconv(.Naked) void,
+    c: *const fn () callconv(.c) void,
+    naked: *const fn () callconv(.naked) void,
 
     pub fn wrap(comptime function: anytype) Handler {
-        const cc = @typeInfo(@TypeOf(function)).@"fn".calling_convention;
+        const cc = microbe.fn_callconv(@TypeOf(function));
         return switch (cc) {
-            .C => .{ .C = function },
-            .Naked => .{ .Naked = function },
-            .Unspecified => .{
-                .C = struct {
-                    fn wrapper() callconv(.C) void {
+            @import("builtin").target.cCallingConvention().? => .{ .c = function },
+            .naked => .{ .naked = function },
+            .auto => .{
+                .c = struct {
+                    fn wrapper() callconv(.c) void {
                         @call(.always_inline, function, .{});
                     }
                 }.wrapper,
@@ -23,19 +23,19 @@ pub const Handler = extern union {
 
     pub fn address(self: Handler) usize {
         return switch (self) {
-            .C => |ptr| @intFromEnum(ptr),
-            .Naked => |ptr| @intFromEnum(ptr),
+            .c => |ptr| @backingInt(ptr),
+            .naked => |ptr| @backingInt(ptr),
         };
     }
 };
 
 pub fn unhandled(comptime e: Exception) Handler {
     const H = struct {
-        pub fn unhandled() callconv(.C) noreturn {
+        pub fn unhandled() callconv(.c) noreturn {
             @panic("unhandled " ++ @tagName(e));
         }
     };
-    return .{ .C = H.unhandled };
+    return .{ .c = H.unhandled };
 }
 
 pub fn is_enabled(comptime irq: Interrupt) bool {
@@ -56,11 +56,11 @@ pub fn set_enabled(comptime irq: Interrupt, comptime enabled: bool) void {
     }
 }
 
-pub const configure_enables = util.configure_interrupt_enables;
+pub const configure_enables = microbe.configure_interrupt_enables;
 
 pub fn get_priority(comptime e: Exception) u8 {
     if (e.to_interrupt()) |irq| {
-        const reg_name = std.fmt.comptimePrint("interrupt_priority_{}", .{ @intFromEnum(irq) / 4 });
+        const reg_name = std.fmt.comptimePrint("interrupt_priority_{}", .{@backingInt(irq) / 4});
         const val = @field(peripherals.NVIC, reg_name).read();
         return @field(val, @tagName(irq));
     } else return switch (e) {
@@ -73,7 +73,7 @@ pub fn get_priority(comptime e: Exception) u8 {
 
 pub fn set_priority(comptime e: Exception, priority: u8) void {
     if (e.to_interrupt()) |irq| {
-        const reg_name = std.fmt.comptimePrint("interrupt_priority_{}", .{ @intFromEnum(irq) / 4 });
+        const reg_name = std.fmt.comptimePrint("interrupt_priority_{}", .{@backingInt(irq) / 4});
         const val = @field(peripherals.NVIC, reg_name).read();
         @field(val, @tagName(irq)) = priority;
         @field(peripherals.NVIC, reg_name).write(val);
@@ -85,7 +85,7 @@ pub fn set_priority(comptime e: Exception, priority: u8) void {
     }
 }
 
-pub const configure_priorities = util.configure_interrupt_priorities;
+pub const configure_priorities = microbe.configure_interrupt_priorities;
 
 pub fn is_pending(comptime e: Exception) bool {
     if (e.to_interrupt()) |irq| {
@@ -140,8 +140,7 @@ pub inline fn are_globally_enabled() bool {
     return !asm volatile ("mrs r0, primask"
         : [ret] "={r0}" (-> bool),
         :
-        : "r0"
-    );
+        : .{ .r0 = true });
 }
 
 pub inline fn set_globally_enabled(comptime enabled: bool) void {
@@ -153,14 +152,14 @@ pub inline fn set_globally_enabled(comptime enabled: bool) void {
 }
 
 pub inline fn current_exception() Exception {
-    return peripherals.SCB.interrupt_control_state.read().active_exception_number;
+    //return peripherals.SCB.interrupt_control_state.read().active_exception_number;
 
     // TODO this should be faster, but causes a compiler crash in zig 0.12.0-dev.2341+92211135f:
-    // return asm volatile ("mrs r0, ipsr"
-    //     : [ret] "={r0}" (-> Exception),
-    //     :
-    //     : "r0"
-    // );
+    return @fromBackingInt(@intCast(asm volatile (
+        \\ mrs r0, ipsr
+        : [ret] "={r0}" (-> u32),
+        :
+        : .{ .r0 = true })));
 }
 
 pub inline fn is_in_handler() bool {
@@ -168,11 +167,11 @@ pub inline fn is_in_handler() bool {
 }
 
 pub inline fn wait_for_interrupt() void {
-    asm volatile ("wfi" ::: "memory");
+    asm volatile ("wfi" ::: .{ .memory = true });
 }
 
 pub inline fn wait_for_event() void {
-    asm volatile ("wfe" ::: "memory");
+    asm volatile ("wfe" ::: .{ .memory = true });
 }
 
 pub inline fn send_event() void {
@@ -181,5 +180,5 @@ pub inline fn send_event() void {
 
 const peripherals = chip.peripherals;
 const chip = @import("chip");
-const util = @import("microbe").util;
+const microbe = @import("microbe");
 const std = @import("std");

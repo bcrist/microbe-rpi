@@ -7,22 +7,34 @@
 extern var _core0_stack_end: anyopaque;
 extern var _core1_stack_end: anyopaque;
 
+extern var _heap_min: anyopaque;
+extern var _heap_end: anyopaque;
+
+const heap_min_u8: [*]u8 = @ptrCast(&_heap_min);
+const heap_max_u8: [*]u8 = @ptrCast(&_heap_end);
+pub var heap: std.heap.FixedBufferAllocator = undefined;
+
 /// This is the entry point after XIP has been enabled by boot2.
 /// All it does is initialize core 0's SP and then call _start()
-pub fn boot3() linksection(".boot3_entry") callconv(.C) noreturn {
+pub export fn _boot3() linksection(".boot3_entry") callconv(.c) noreturn {
+    if (config.stack_trace_mode == .fp) {
+        // make sure boot2 doesn't show up in stack traces
+        asm volatile (
+            \\ movs r7, #0x0
+        );
+    }
     asm volatile (
         \\ mov sp, %[stack]
         :
-        : [stack] "r" (&_core0_stack_end)
-        : "memory"
-    );
+        : [stack] "r" (&_core0_stack_end),
+        : .{ .memory = true });
     _start();
     unreachable;
 }
 
 /// This is the logical entry point for microbe.
 /// It will invoke the main function from the root source file and provide error return handling
-export fn _start() linksection(".boot3") callconv(.C) noreturn {
+export fn _start() linksection(".boot3") callconv(.c) noreturn {
     peripherals.SCB.vector_table.write(&core0_vt);
 
     // We don't do this in boot2 in order to conserve space, and it's not
@@ -66,6 +78,8 @@ export fn _start() linksection(".boot3") callconv(.C) noreturn {
 
     config.init_ram();
 
+    heap = .init(heap_min_u8[0 .. heap_max_u8 - heap_min_u8]);
+
     if (@hasDecl(root, "init")) {
         root.init();
     }
@@ -74,17 +88,21 @@ export fn _start() linksection(".boot3") callconv(.C) noreturn {
     //     // TODO start core1
     // }
 
-    const main_fn = if (@hasDecl(root, "core0_main")) root.core0_main
-        else if (@hasDecl(root, "main")) root.main
-        else @compileError("The root source file must provide a public function main!");
+    const main_fn = if (@hasDecl(root, "core0_main")) root.core0_main else if (@hasDecl(root, "main")) root.main else @compileError("The root source file must provide a public function main!");
 
-    const info: std.builtin.Type = @typeInfo(@TypeOf(main_fn));
+    const Main_Fn = @TypeOf(main_fn);
 
-    if (info != .@"fn" or info.@"fn".params.len > 0) {
+    const info = @typeInfo(Main_Fn);
+
+    if (info != .@"fn") {
         @compileError("main must be either 'pub fn main() void' or 'pub fn main() !void'.");
     }
 
-    if (info.@"fn".calling_convention == .Async) {
+    if (comptime microbe.fn_param_count(Main_Fn) > 0) {
+        @compileError("main must be either 'pub fn main() void' or 'pub fn main() !void'.");
+    }
+
+    if (comptime microbe.fn_callconv(Main_Fn) == .async) {
         @compileError("TODO: Event loop not supported.");
     }
 
@@ -110,10 +128,10 @@ fn init_vector_table(comptime core_id: []const u8) Vector_Table {
             @compileLog("root.handlers must be a struct");
         }
 
-        inline for (@typeInfo(root.handlers).@"struct".decls) |decl| {
-            const field = @field(root.handlers, decl.name);
+        inline for (comptime microbe.decl_names(root.handlers)) |decl_name| {
+            const field = @field(root.handlers, decl_name);
             switch (@typeInfo(@TypeOf(field))) {
-                .@"struct" => |struct_info| if (std.mem.eql(u8, decl.name, core_id)) {
+                .@"struct" => |struct_info| if (std.mem.eql(u8, decl_name, core_id)) {
                     inline for (struct_info.decls) |core_decl| {
                         const core_field = @field(field, core_decl.name);
                         if (@hasField(Exception, core_decl.name)) {
@@ -123,10 +141,10 @@ fn init_vector_table(comptime core_id: []const u8) Vector_Table {
                         }
                     }
                 },
-                .@"fn" => if (@hasField(Exception, decl.name)) {
-                    @field(vt, decl.name) = Exception_Handler.wrap(field);
+                .@"fn" => if (@hasField(Exception, decl_name)) {
+                    @field(vt, decl_name) = Exception_Handler.wrap(field);
                 } else {
-                    @compileError(decl.name ++ " is not a valid exception handler name!");
+                    @compileError(decl_name ++ " is not a valid exception handler name!");
                 },
                 else => {},
             }
@@ -167,7 +185,7 @@ pub const Core_ID = enum(u8) {
     core1 = 1,
 };
 pub fn get_current_core_id() Core_ID {
-    return @enumFromInt(peripherals.SIO.core_id.read());
+    return @fromBackingInt(@intCast(peripherals.SIO.core_id.read()));
 }
 
 pub fn get_initial_stack_pointer() *anyopaque {

@@ -49,7 +49,7 @@ pub const Format = enum(u4) {
 
 pub const SPI = extern struct {
     control0: MMIO(packed struct(u32) {
-        data_bits: Data_Bits = @enumFromInt(0),
+        data_bits: Data_Bits = @fromBackingInt(@intCast(0)),
         format: Format = .spi_mode_0,
         clock_rate_factor: u8 = 0,
         _reserved_10: u16 = 0,

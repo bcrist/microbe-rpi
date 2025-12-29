@@ -39,10 +39,10 @@ pub const Exception = enum(u9) {
     RTC_IRQ = 41,
 
     pub fn to_interrupt(self: Exception) ?Interrupt {
-        const num = @intFromEnum(self);
+        const num = @backingInt(self);
         if (num < 16 or num >= 48) return null;
         const irq: u5 = @intCast(num - 16);
-        return @enumFromInt(irq);
+        return @fromBackingInt(@intCast(irq));
     }
 };
 
@@ -75,8 +75,8 @@ pub const Interrupt = enum(u5) {
     RTC_IRQ = 25,
 
     pub fn to_exception(self: Interrupt) Exception {
-        const num: u9 = @intFromEnum(self);
-        return @enumFromInt(num + 16);
+        const num: u9 = @backingInt(self);
+        return @fromBackingInt(@intCast(num + 16));
     }
 };
 

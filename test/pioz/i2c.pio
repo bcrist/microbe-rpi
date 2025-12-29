@@ -5,6 +5,7 @@
 ;
 
 .program i2c
+.origin 0
 .side_set 1 opt pindirs
 
 ; TX Encoding:

@@ -1,0 +1,31 @@
+.origin 1
+.program
+.origin []
+.origin 1abc
+.program prog1 whatever 123
+.origin (.)
+.fifo fifo
+.mov_status something
+.clock_div asdf
+    jmp (1
+    fabulintrol
+.program asdf
+.origin (0x7FFFFFFF)
+.define 1
+.fifo txput
+.asdf 1234
+.mov_status rxfifo
+hello:
+    jmp hello
+    mov rxfifo, isr
+    mov rxfifo[y, isr
+    mov rxfifo[y], osr
+    mov isr, rxfifo[y]
+    mov apple, x
+    mov pindirs, apple
+    jmp !d hello
+    jmp y==x hello
+    jmp y==1 hello
+    jmp x hello
+    jmp y hello
+    jmp asdf

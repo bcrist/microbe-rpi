@@ -1,4 +1,4 @@
-pub const Channel = enum (u3) {
+pub const Channel = enum(u3) {
     ch0 = 0,
     ch1 = 1,
     ch2 = 2,
@@ -23,25 +23,18 @@ pub const Channel = enum (u3) {
     }
 };
 
-pub const AB = enum (u1) {
+pub const AB = enum(u1) {
     a = 0,
     b = 1,
 
     pub fn from_pad(pad: Pad_ID) AB {
         return switch (pad) {
-            .GPIO0,  .GPIO2,  .GPIO4,  .GPIO6,
-            .GPIO8,  .GPIO10, .GPIO12, .GPIO14,
-            .GPIO16, .GPIO18, .GPIO20, .GPIO22,
-            .GPIO24, .GPIO26, .GPIO28 => .a,
+            .GPIO0, .GPIO2, .GPIO4, .GPIO6, .GPIO8, .GPIO10, .GPIO12, .GPIO14, .GPIO16, .GPIO18, .GPIO20, .GPIO22, .GPIO24, .GPIO26, .GPIO28 => .a,
 
-            .GPIO1,  .GPIO3,  .GPIO5,  .GPIO7,
-            .GPIO9,  .GPIO11, .GPIO13, .GPIO15,
-            .GPIO17, .GPIO19, .GPIO21, .GPIO23,
-            .GPIO25, .GPIO27, .GPIO29 => .b,
+            .GPIO1, .GPIO3, .GPIO5, .GPIO7, .GPIO9, .GPIO11, .GPIO13, .GPIO15, .GPIO17, .GPIO19, .GPIO21, .GPIO23, .GPIO25, .GPIO27, .GPIO29 => .b,
 
             else => @compileError("Invalid pad for PWM"),
         };
-
     }
 };
 
@@ -59,8 +52,8 @@ pub const Config = struct {
         high_below_threshold,
         low_below_threshold,
     } = .high_below_threshold,
-    clock: union (enum) {
-        frequency_hz: comptime_int,
+    clock: union(enum) {
+        frequency: microbe.Frequency,
         divisor_16ths: u12,
     },
     max_count: comptime_int,
@@ -78,14 +71,14 @@ pub fn Channel_Config(comptime channel: Channel) type {
             if (current_config) |existing| {
                 if (existing.max_count != config.max_count) {
                     std.debug.panic("Can't set PWM channel {} to max count of {}; must be {}", .{
-                        @intFromEnum(channel),
+                        @backingInt(channel),
                         config.max_count,
                         existing.max_count,
                     });
                 }
                 if (existing.divisor_16ths != config.divisor_16ths) {
                     std.debug.panic("Can't set PWM channel {} to divisor_16ths {}; must be {}", .{
-                        @intFromEnum(channel),
+                        @backingInt(channel),
                         config.divisor_16ths,
                         existing.divisor_16ths,
                     });
@@ -109,7 +102,7 @@ pub fn PWM(comptime cfg: Config) type {
         const expected_channel = Channel.from_pad(pad);
         if (expected_channel != computed_channel) {
             @compileError(std.fmt.comptimePrint("Expected channel {} for output pad {s}", .{
-                @intFromEnum(expected_channel),
+                @backingInt(expected_channel),
                 @tagName(pad),
             }));
         }
@@ -120,14 +113,14 @@ pub fn PWM(comptime cfg: Config) type {
     }
 
     const div_16ths = switch (cfg.clock) {
-        .frequency_hz => |hz| d: {
-            const sys_clk = cfg.clocks.sys.frequency_hz;
-            const div_16ths = std.math.clamp(util.div_round(sys_clk * 16, cfg.max_count * hz), 0x10, 0xFFF);
-            const actual_frequency_hz = util.div_round(sys_clk * 16, cfg.max_count * div_16ths);
-            if (actual_frequency_hz != hz) {
+        .frequency => |freq| d: {
+            const sys_clk = cfg.clocks.sys.frequency;
+            const div_16ths = std.math.clamp(sys_clk.mul_div_freq(16, freq) / cfg.max_count, 0x10, 0xFFF);
+            const actual_frequency = sys_clk.mul_div(16, cfg.max_count * div_16ths);
+            if (actual_frequency != freq) {
                 @compileError(std.fmt.comptimePrint("Cannot achieve frequency {}; closest possible is {}", .{
-                    util.fmt_frequency(hz),
-                    util.fmt_frequency(actual_frequency_hz),
+                    freq,
+                    actual_frequency,
                 }));
             }
             break :d div_16ths;
@@ -135,7 +128,7 @@ pub fn PWM(comptime cfg: Config) type {
         .divisor_16ths => |div| div,
     };
 
-    const periph = &chip.peripherals.PWM.channel[@intFromEnum(computed_channel)];
+    const periph = &chip.peripherals.PWM.channel[@backingInt(computed_channel)];
 
     return struct {
         pub const config = cfg;
@@ -178,7 +171,7 @@ pub fn PWM(comptime cfg: Config) type {
 
             if (config.output) |pad| {
                 gpio.set_function(pad, .pwm);
-                gpio.configure(&.{ pad }, config.output_config);
+                gpio.configure(&.{pad}, config.output_config);
             }
 
             periph.counter.write(.{
@@ -230,5 +223,5 @@ const gpio = chip.gpio;
 const Pad_ID = chip.Pad_ID;
 const reg_types = chip.reg_types;
 const chip = @import("chip");
-const util = @import("microbe").util;
+const microbe = @import("microbe");
 const std = @import("std");

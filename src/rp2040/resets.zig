@@ -11,8 +11,8 @@ pub fn ensure_not_in_reset(comptime which: anytype) void {
     peripherals.RESETS.force.clear_bits(which);
     const mask = @TypeOf(peripherals.RESETS.force).get_bit_mask(which);
 
-    while ((peripherals.RESETS.done.raw & mask) != mask) {
-        asm volatile ("" ::: "memory");
+    while ((peripherals.RESETS.done.rt.raw & mask) != mask) {
+        asm volatile ("" ::: .{ .memory = true });
     }
 }
 

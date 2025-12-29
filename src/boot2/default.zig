@@ -8,11 +8,11 @@
 ///          if QE is in the upper byte and the device supports it.
 ///    * The device supports the quad fast read command (0xEB).
 ///        * Using 24 address bits + 8 mode bits + N dummy cycles before data transfer.
-
 const flash_clock_div = config.flash_clock_div;
 comptime {
     if (flash_clock_div == 0) @compileError("flash_clock_div must be >= 2");
     if ((flash_clock_div & 1) != 0) @compileError("flash_clock_div must be even");
+    _ = expected_boot2_checksum;
 }
 
 const Command = enum(u8) {
@@ -26,34 +26,34 @@ const Command = enum(u8) {
     quad_read = 0xEB,
 };
 
-const Status_Register_0 = if (config.flash_quad_enable_bit < 8) packed struct (u8) {
+const Status_Register_0 = if (config.flash_quad_enable_bit < 8) packed struct(u8) {
     write_in_progress: bool,
-    _unused0: std.meta.Int(.unsigned, config.flash_quad_enable_bit - 1),
+    _unused0: @Int(.unsigned, config.flash_quad_enable_bit - 1),
     quad_enable: bool,
-    _unused1: std.meta.Int(.unsigned, 7 - config.flash_quad_enable_bit),
-} else packed struct (u8) {
+    _unused1: @Int(.unsigned, 7 - config.flash_quad_enable_bit),
+} else packed struct(u8) {
     write_in_progress: bool,
     _unused1: u7,
 };
 
-const Status_Register_1 = if (config.flash_quad_enable_bit < 8) u8 else packed struct (u8) {
-    _unused0: std.meta.Int(.unsigned, config.flash_quad_enable_bit - 8),
+const Status_Register_1 = if (config.flash_quad_enable_bit < 8) u8 else packed struct(u8) {
+    _unused0: @Int(.unsigned, config.flash_quad_enable_bit - 8),
     quad_enable: bool,
-    _unused1: std.meta.Int(.unsigned, 15 - config.flash_quad_enable_bit),
+    _unused1: @Int(.unsigned, 15 - config.flash_quad_enable_bit),
 };
 
-const Full_Status_Register = packed struct (u16) {
+const Full_Status_Register = packed struct(u16) {
     sr0: Status_Register_0,
     sr1: Status_Register_1,
 };
 
-extern fn _boot3() callconv(.C) void; // should actually be noreturn, but since we're not defining it here, we don't want to assume...
+extern fn _boot3() callconv(.c) void; // should actually be noreturn, but since we're not defining it here, we don't want to assume...
 export fn _boot2() linksection(".boot2_entry") noreturn {
     setup_xip();
     _boot3();
 
     // should be unreachable, but in case _boot3 returns, we should lock up rather than going into UB
-    while (true) asm volatile ("nop" ::: "memory");
+    while (true) asm volatile ("nop" ::: .{ .memory = true });
 }
 
 fn setup_xip() void {
@@ -141,7 +141,7 @@ fn setup_xip() void {
 
     peripherals.SSI.enable.write(.{ .enable = true });
 
-    peripherals.SSI.data[0].write(@intFromEnum(Command.quad_read));
+    peripherals.SSI.data[0].write(@backingInt(Command.quad_read));
     peripherals.SSI.data[0].write(config.xip_mode_bits); // upper 24 bits are address; we don't actually care what they are.
     block_until_tx_complete();
 
@@ -169,18 +169,18 @@ fn do_write_command(command: Command, comptime T: type, value: T) linksection(".
     if (T == void) {
         do_write_command_uint(command, void, {});
     } else {
-        const Raw = std.meta.Int(.unsigned, @bitSizeOf(T));
+        const Raw = @Int(.unsigned, @bitSizeOf(T));
         do_write_command_uint(command, Raw, @bitCast(value));
     }
 }
 
 fn do_write_command_uint(command: Command, comptime Raw: type, value: Raw) linksection(".boot2") void {
     if (@sizeOf(Raw) == 0) {
-        peripherals.SSI.data[0].write(@intFromEnum(command));
+        peripherals.SSI.data[0].write(@backingInt(command));
         block_until_tx_complete();
         _ = peripherals.SSI.data[0].read();
     } else {
-        peripherals.SSI.data[0].write(@intFromEnum(command));
+        peripherals.SSI.data[0].write(@backingInt(command));
         inline for (0..@sizeOf(Raw)) |byte_index| {
             const b: u8 = @truncate(value >> @intCast(byte_index * 8));
             peripherals.SSI.data[0].write(b);
@@ -196,12 +196,12 @@ fn do_write_command_uint(command: Command, comptime Raw: type, value: Raw) links
 }
 
 fn do_read_command(command: Command, comptime T: type) linksection(".boot2") T {
-    const Raw = std.meta.Int(.unsigned, @bitSizeOf(T));
+    const Raw = @Int(.unsigned, @bitSizeOf(T));
     return @bitCast(do_read_command_uint(command, Raw));
 }
 
 fn do_read_command_uint(command: Command, comptime Raw: type) linksection(".boot2") Raw {
-    peripherals.SSI.data[0].write(@intFromEnum(command));
+    peripherals.SSI.data[0].write(@backingInt(command));
     inline for (0..@sizeOf(Raw)) |_| {
         peripherals.SSI.data[0].write(0);
     }
@@ -218,7 +218,7 @@ fn do_read_command_uint(command: Command, comptime Raw: type) linksection(".boot
     return raw;
 }
 
-pub fn main() void {}
+export const expected_boot2_checksum: u32 linksection(".boot2_checksum") = config.expected_boot2_checksum;
 
 const config = @import("config");
 const peripherals = chip.peripherals;

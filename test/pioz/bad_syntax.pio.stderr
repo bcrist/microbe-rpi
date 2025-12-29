@@ -1,0 +1,5 @@
+1 │.program asdf
+2 │.asdf 1234
+3 │hello:
+4 │    jmp hello
+2:2    Invalid directive

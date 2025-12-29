@@ -1,10 +1,3 @@
-const std = @import("std");
-const usb = @import("microbe").usb;
-const descriptor = usb.descriptor;
-const endpoint = usb.endpoint;
-const classes = usb.classes;
-const Setup_Packet = usb.Setup_Packet;
-
 pub fn get_device_descriptor() descriptor.Device {
     return .{
         .usb_version = .usb_2_0,
@@ -52,22 +45,22 @@ const default_configuration = struct {
             pub const poll_interval_ms: u8 = 16;
         };
 
-        pub const endpoints = .{ in_endpoint };
+        pub const endpoints = .{in_endpoint};
 
-        pub const hid_descriptor: usb.hid.Descriptor(.us, .{ report_descriptor }) = .{};
+        pub const hid_descriptor: usb.hid.Descriptor(.us, .{report_descriptor}) = .{};
         pub const report_descriptor: usb.hid.boot_keyboard.Report_Descriptor = .{};
 
         pub const Report = usb.hid.boot_keyboard.Input_Report;
         pub const Status = usb.hid.boot_keyboard.Output_Report;
     };
 
-    pub const interfaces = .{ hid_interface };
+    pub const interfaces = .{hid_interface};
 
     pub const descriptors: DescriptorSet = .{};
     pub const DescriptorSet = packed struct {
         config: descriptor.Configuration = .{
             .number = 1,
-            .name = @enumFromInt(0),
+            .name = @fromBackingInt(@intCast(0)),
             .self_powered = false,
             .remote_wakeup = false,
             .max_current_ma_div2 = 50,
@@ -75,17 +68,17 @@ const default_configuration = struct {
             .interface_count = @intCast(interfaces.len),
         },
         interface: descriptor.Interface = descriptor.Interface.parse(hid_interface),
-        hid: usb.hid.Descriptor(.us, .{ hid_interface.report_descriptor }) = hid_interface.hid_descriptor,
+        hid: usb.hid.Descriptor(.us, .{hid_interface.report_descriptor}) = hid_interface.hid_descriptor,
         in_ep: descriptor.Endpoint = descriptor.Endpoint.parse(hid_interface.in_endpoint),
     };
 };
 
-const configurations = .{ default_configuration };
+const configurations = .{default_configuration};
 
 pub fn get_configuration_descriptor_set(configuration_index: u8) ?[]const u8 {
     inline for (0.., configurations) |i, configuration| {
         if (i == configuration_index) {
-            return descriptor.as_bytes(&configuration.descriptors);
+            return microbe.bytes(&configuration.descriptors);
         }
     }
     return null;
@@ -181,21 +174,18 @@ pub fn is_endpoint_ready(address: endpoint.Address) bool {
     return false;
 }
 
-/// The buffer returned from this function only needs to remain valid briefly; it will be copied to an internal buffer.
-/// If you don't have a buffer available, you can instead define:
-pub fn fill_in_buffer(ep: endpoint.Index, data: []u8) u16 {
+pub fn get_or_fill_in_buffer(ep: endpoint.Index, temp: []u8) []const u8 {
+    _ = temp;
     switch (ep) {
         default_configuration.hid_interface.in_endpoint.address.ep => {
-            const b = report.get_in_buffer();
-            @memcpy(data.ptr, b);
-            return @intCast(b.len);
+            return report.get_in_buffer();
         },
         else => {},
     }
-    return 0;
+    return "";
 }
 
-pub fn handle_out_buffer(ep: endpoint.Index, data: []volatile const u8) void {
+pub fn handle_out_buffer(ep: endpoint.Index, data: []const volatile u8) void {
     _ = data;
     _ = ep;
 }
@@ -248,7 +238,7 @@ pub fn handle_setup(setup: Setup_Packet) bool {
         usb.hid.requests.set_protocol => if (setup.direction == .out) {
             const payload: usb.hid.requests.Protocol_Payload = @bitCast(setup.payload);
             if (payload.interface == default_configuration.hid_interface.index) {
-                std.log.scoped(.usb).info("set protocol: {}", .{ payload.protocol });
+                std.log.scoped(.usb).info("set protocol: {}", .{payload.protocol});
                 device.setup_status_in();
                 return true;
             }
@@ -272,7 +262,7 @@ pub fn handle_setup(setup: Setup_Packet) bool {
 /// If it returns false, endpoint 0 will be stalled.
 /// Otherwise, it is assumed that the entire remaining data, or the entire buffer (whichever is smaller)
 /// will be filled with data to send.
-/// 
+///
 /// Normally this function should make one or more calls to `device.fill_setup_in(offset, data)`,
 /// corresponding to the entire data payload, including parts that have already been sent.  The
 /// parts outside the current buffer will automatically be ignored.
@@ -282,14 +272,14 @@ pub fn fill_setup_in(setup: Setup_Packet) bool {
 }
 
 /// Return true if the setup request is recognized and the data buffer was processed.
-pub fn handle_setup_out_buffer(setup: Setup_Packet, offset: u16, data: []volatile const u8, last_buffer: bool) bool {
+pub fn handle_setup_out_buffer(setup: Setup_Packet, offset: u16, data: []const volatile u8, last_buffer: bool) bool {
     _ = last_buffer;
     return status.handle_setup_out_buffer(setup, offset, data);
 }
 
 pub fn init() void {
     device.init();
-    report = @TypeOf(report).init(&device);
+    report = @TypeOf(report).init(&device, &report_buffer);
     status = @TypeOf(status).init(&device);
 }
 
@@ -298,8 +288,8 @@ pub fn update() void {
 }
 
 var device: usb.USB(@This()) = .{};
+var report_buffer: [16]default_configuration.hid_interface.Report = undefined;
 var report: usb.hid.Input_Reporter(@This(), default_configuration.hid_interface.Report, .{
-    .max_buffer_size = 16,
     .interface_index = 0,
     .report_id = 0,
     .default_idle_interval = .@"500ms",
@@ -308,3 +298,11 @@ var status: usb.hid.Output_Reporter(@This(), default_configuration.hid_interface
     .interface_index = 0,
     .report_id = 0,
 }) = undefined;
+
+const Setup_Packet = usb.Setup_Packet;
+const descriptor = usb.descriptor;
+const endpoint = usb.endpoint;
+const classes = usb.classes;
+const usb = microbe.usb;
+const microbe = @import("microbe");
+const std = @import("std");

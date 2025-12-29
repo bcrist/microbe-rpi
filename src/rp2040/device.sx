@@ -2619,7 +2619,7 @@
     )
     (create-type Exception
         (bits 9)
-        (ext chip "@enumFromInt(")
+        (ext chip "@fromBackingInt(")
     )
     (create-peripheral SCB
         (base 0xE000ED00)
