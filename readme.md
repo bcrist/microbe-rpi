@@ -1,5 +1,8 @@
 # Microbe Raspberry Pi Chips
 
+> [!IMPORTANT]
+> This project has moved to [codeberg.org/bcrist/microbe](https://codeberg.org/bcrist/microbe) and will no longer be updated here.
+
 This repository contains Microbe support for Raspberry Pi microcontrollers (specifically the RP2040).
 
 ## Usage
