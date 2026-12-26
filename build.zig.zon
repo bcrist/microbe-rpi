@@ -19,8 +19,8 @@
             .hash = "translate_c-2.0.2-Q_BUWvBNBwBgPKQJPblip6M7AHNK_IPNPmyv4rSIQMQc",
         },
         .console_helper = .{
-            .url = "git+https://codeberg.org/bcrist/zig-consolehelper#a00cb28c6540bebc4ea4cf3f5b31fbb773aa5064",
-            .hash = "console_helper-0.4.2-19g4E51KAAD7eGxNSDdb87cAXJL8oZYzJ-ynf3lmQ7MY",
+            .url = "git+https://codeberg.org/bcrist/zig-consolehelper#443275ddcfed5df26349638b7e93f5d6a7ebb814",
+            .hash = "console_helper-0.4.3-19g4E9FKAADNGl2Wj-9G74532Vt5frqbMMpyBqEGNPFi",
         },
     },
 }

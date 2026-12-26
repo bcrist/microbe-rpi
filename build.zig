@@ -279,7 +279,7 @@ pub const Firmware_Options = struct {
 };
 pub const Firmware_Result = struct {
     root_module: *std.Build.Module,
-    boot2_module: *std.Build.Module,
+    boot2_module: ?*std.Build.Module,
     microbe_module: *std.Build.Module,
     chip_module: *std.Build.Module,
     config_module: *std.Build.Module,
@@ -366,10 +366,10 @@ pub fn add_firmware(b: *std.Build, options: Firmware_Options) Firmware_Result {
     chip_module.addImport("config", config_module);
     chip_module.addImport("chip", chip_module);
 
-    const boot2 = b.addObject(.{
+    const boot2 = if (is_rp2040) b.addObject(.{
         .name = options.boot2_name orelse b.fmt("{s}_boot2", .{options.name}),
         .root_module = b.createModule(.{
-            .root_source_file = options.boot2_source_file orelse microbe_dep.path("src/boot2/default.zig"),
+            .root_source_file = options.boot2_source_file orelse microbe_dep.path("src/rp2040/boot2/default.zig"),
             .target = target,
             .optimize = options.boot2_optimize,
             .single_threaded = true,
@@ -382,7 +382,7 @@ pub fn add_firmware(b: *std.Build, options: Firmware_Options) Firmware_Result {
                 .{ .name = "chip", .module = chip_module },
             },
         }),
-    });
+    }) else null;
 
     var exe = b.addExecutable(.{
         .name = options.name,
@@ -412,7 +412,7 @@ pub fn add_firmware(b: *std.Build, options: Firmware_Options) Firmware_Result {
     exe.link_data_sections = true;
     exe.link_gc_sections = true;
     exe.setLinkerScript(linkerscript);
-    exe.root_module.addObject(boot2);
+    if (boot2) |b2| exe.root_module.addObject(b2);
     exe.root_module.import_table.ensureUnusedCapacity(b.graph.arena, options.imports.len) catch @panic("OOM");
     for (options.imports) |dep| {
         exe.root_module.import_table.putAssumeCapacity(dep.name, dep.module);
@@ -484,7 +484,7 @@ pub fn add_firmware(b: *std.Build, options: Firmware_Options) Firmware_Result {
 
     return .{
         .root_module = exe.root_module,
-        .boot2_module = boot2.root_module,
+        .boot2_module = if (boot2) |b2| b2.root_module else null,
         .microbe_module = microbe_module,
         .chip_module = chip_module,
         .config_module = config_module,
@@ -598,27 +598,35 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(append_cdif_exe);
 
+    const rp_common_mod = b.createModule(.{
+        .root_source_file = b.path("src/rp_common.zig"),
+    });
+
     const pioz_module = b.createModule(.{
         .root_source_file = b.path("tools/pioz.zig"),
         .target = b.graph.host,
         .optimize = .safe,
         .imports = &.{
+            .{ .name = "rp_common", .module = rp_common_mod },
             .{ .name = "console", .module = console_helper_dep.module("console") },
         },
     });
 
-    // const pioz = b.addExecutable(.{
-    //     .name = "pioz",
-    //     .root_module = pioz_module,
-    // });
-    // b.installArtifact(pioz);
+    const pioz = b.addExecutable(.{
+        .name = "pioz",
+        .root_module = pioz_module,
+    });
+    b.installArtifact(pioz);
 
-    // const compile = b.addRunArtifact(pioz);
-    // compile.addFileArg(b.path("src/rp_common/jtag.pio"));
-    // const jtag_pio_module_path = compile.addOutputFileArg("pio_jtag.zig");
-    // _ = b.addModule("pio_jtag", .{
-    //     .root_source_file = jtag_pio_module_path,
-    // });
+    const compile = b.addRunArtifact(pioz);
+    compile.addArg("-i");
+    compile.addFileArg(b.path("src/rp_common/jtag.pio"));
+    compile.addArg("-o");
+    const jtag_pio_module_path = compile.addOutputFileArg("pio_jtag.zig");
+    _ = b.addModule("pio_jtag", .{
+        .root_source_file = jtag_pio_module_path,
+    });
+    b.getInstallStep().dependOn(&b.addInstallFile(jtag_pio_module_path, "pio").step);
 
     const translate_c_dep = b.dependency("translate_c", .{
         .target = b.graph.host,

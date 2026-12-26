@@ -78,12 +78,13 @@ test "ws2812" {
 }
 
 test "errors" {
-    try pioz_diag("overlapping_programs.pio");
-    try pioz_diag("insufficient_memory.pio");
-    try pioz_diag("bad_syntax.pio");
+    try pioz_diag("overlapping_programs.pio", .{ .allow_exec = true });
+    try pioz_diag("insufficient_memory.pio", .{ .allow_exec = true });
+    try pioz_diag("bad_syntax.pio", .{ .allow_exec = true });
+    try pioz_diag("no_exec.pio", .{ .allow_exec = false });
 }
 
-fn pioz_diag(comptime path: []const u8) !void {
+fn pioz_diag(comptime path: []const u8, options: pioz.Assembler.Options) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
 
@@ -91,9 +92,7 @@ fn pioz_diag(comptime path: []const u8) !void {
     defer @import("console").deinit(std.testing.io);
 
     const source = @embedFile(root_path ++ path);
-    const results = try pioz.assemble(std.testing.allocator, arena.allocator(), source, .{
-        .allow_exec = true,
-    });
+    const results = try pioz.assemble(std.testing.allocator, arena.allocator(), source, options);
 
     try std.testing.expect(results.diagnostics.len > 0);
 
@@ -227,7 +226,7 @@ fn dump_insn_details(insn: pioz.Instruction) void {
     }
 }
 
-const root_path = "pioz_comparison_tests/";
+const root_path = "pioz/";
 const c = @import("c_header");
 const pioz = @import("pioz");
 const std = @import("std");

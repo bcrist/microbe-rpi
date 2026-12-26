@@ -1,0 +1,4 @@
+    out exec, 1
+    mov exec, pins
+    mov pc, pins
+    

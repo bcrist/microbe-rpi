@@ -1,4 +1,5 @@
 .origin 1
+    nop
 .program
 .origin []
 .origin 1abc
@@ -9,14 +10,96 @@
 .clock_div asdf
     jmp (1
     fabulintrol
+.program a
+.origin 1
+.origin 2
+.pio_version 1
+.pio_version 0
+.program b
+.wrap_target
+.wrap_target
+.origin 5
+    nop
+.pio_version 1
+.fifo txrx
+.wrap
+    nop [3
+    in xxx
+    out xxx
+.wrap
+    nop
+.program c
+.in 15
+.pio_version 1
+.mov_status rxfifo < 3
+.fifo putget
+.program d
+.pio_version 0
+    get 0
+    put 1
+    irq rel set 0 rel
+    jmp 13
+.program e
+.pio_version 0
+.fifo putget
+.program f
+.fifo putget
+    push
+    out exec, 1
+.program g
+.fifo rx8
+.wrap
+a:
+    pull
+.wrap
+    jmp !x a
+.set 1
+.side_set 1
+.mov_status irq 0
+.clock_div 1
+.in 1
+.out 1
+.program h
+.mov_status irq prev next 0
+.set 1
+.set 1
+.side_set 1
+.side_set 1
+.mov_status irq 0
+.mov_status irq 0
+.clock_div 1
+.clock_div 1
+.in 1
+.in 1
+.out 1
+.out 1
+.program side_set
+.side_set 2
+.clock_div 0
+    nop
+    wait 1
+.program no_side_set
+.clock_div 1.000001
+.clock_div 65536.5
+nop side 1
+.program pio0
+.pio_version 0
+.mov_status irq 0
+    irq next 0
+    wait 1 jmppin
+    mov pindirs, null
 .program asdf
-.origin (0x7FFFFFFF)
+.origin (0x7FFFFFFF + 1)
+.origin (0x7FFFFFFF / 0)
+.origin (1 << -1)
 .define 1
+.fifo txput
 .fifo txput
 .asdf 1234
 .mov_status rxfifo
 hello:
     jmp hello
+.origin 1
     mov rxfifo, isr
     mov rxfifo[y, isr
     mov rxfifo[y], osr

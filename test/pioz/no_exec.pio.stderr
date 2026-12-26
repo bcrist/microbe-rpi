@@ -1,0 +1,7 @@
+1 │    out exec, 1
+2 │    mov exec, pins
+3 │    mov pc, pins
+4 │    
+1:9    Dynamic execution (`OUT EXEC`, `MOV EXEC`, and `MOV PC`) are disallowd by build options
+2:9    Dynamic execution (`OUT EXEC`, `MOV EXEC`, and `MOV PC`) are disallowd by build options
+3:9    Dynamic execution (`OUT EXEC`, `MOV EXEC`, and `MOV PC`) are disallowd by build options

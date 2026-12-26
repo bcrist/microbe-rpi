@@ -1,5 +1,195 @@
-1 │.program asdf
-2 │.asdf 1234
-3 │hello:
-4 │    jmp hello
-2:2    Invalid directive
+  1 │.origin 1
+  2 │    nop
+  3 │.program
+  4 │.origin []
+  5 │.origin 1abc
+  6 │.program prog1 whatever 123
+  7 │.origin (.)
+  8 │.fifo fifo
+  9 │.mov_status something
+ 10 │.clock_div asdf
+ 11 │    jmp (1
+ 12 │    fabulintrol
+ 13 │.program a
+ 14 │.origin 1
+ 15 │.origin 2
+ 16 │.pio_version 1
+ 17 │.pio_version 0
+ 18 │.program b
+ 19 │.wrap_target
+ 20 │.wrap_target
+ 21 │.origin 5
+ 22 │    nop
+ 23 │.pio_version 1
+ 24 │.fifo txrx
+ 25 │.wrap
+ 26 │    nop [3
+ 27 │    in xxx
+ 28 │    out xxx
+ 29 │.wrap
+ 30 │    nop
+ 31 │.program c
+ 32 │.in 15
+ 33 │.pio_version 1
+ 34 │.mov_status rxfifo < 3
+ 35 │.fifo putget
+ 36 │.program d
+ 37 │.pio_version 0
+ 38 │    get 0
+ 39 │    put 1
+ 40 │    irq rel set 0 rel
+ 41 │    jmp 13
+ 42 │.program e
+ 43 │.pio_version 0
+ 44 │.fifo putget
+ 45 │.program f
+ 46 │.fifo putget
+ 47 │    push
+ 48 │    out exec, 1
+ 49 │.program g
+ 50 │.fifo rx8
+ 51 │.wrap
+ 52 │a:
+ 53 │    pull
+ 54 │.wrap
+ 55 │    jmp !x a
+ 56 │.set 1
+ 57 │.side_set 1
+ 58 │.mov_status irq 0
+ 59 │.clock_div 1
+ 60 │.in 1
+ 61 │.out 1
+ 62 │.program h
+ 63 │.mov_status irq prev next 0
+ 64 │.set 1
+ 65 │.set 1
+ 66 │.side_set 1
+ 67 │.side_set 1
+ 68 │.mov_status irq 0
+ 69 │.mov_status irq 0
+ 70 │.clock_div 1
+ 71 │.clock_div 1
+ 72 │.in 1
+ 73 │.in 1
+ 74 │.out 1
+ 75 │.out 1
+ 76 │.program side_set
+ 77 │.side_set 2
+ 78 │.clock_div 0
+ 79 │    nop
+ 80 │    wait 1
+ 81 │.program no_side_set
+ 82 │.clock_div 1.000001
+ 83 │.clock_div 65536.5
+ 84 │nop side 1
+ 85 │.program pio0
+ 86 │.pio_version 0
+ 87 │.mov_status irq 0
+ 88 │    irq next 0
+ 89 │    wait 1 jmppin
+ 90 │    mov pindirs, null
+ 91 │.program asdf
+ 92 │.origin (0x7FFFFFFF + 1)
+ 93 │.origin (0x7FFFFFFF / 0)
+ 94 │.origin (1 << -1)
+ 95 │.define 1
+ 96 │.fifo txput
+ 97 │.fifo txput
+ 98 │.asdf 1234
+ 99 │.mov_status rxfifo
+100 │hello:
+101 │    jmp hello
+102 │.origin 1
+103 │    mov rxfifo, isr
+104 │    mov rxfifo[y, isr
+105 │    mov rxfifo[y], osr
+106 │    mov isr, rxfifo[y]
+107 │    mov apple, x
+108 │    mov pindirs, apple
+109 │    jmp !d hello
+110 │    jmp y==x hello
+111 │    jmp y==1 hello
+112 │    jmp x hello
+113 │    jmp y hello
+114 │    jmp asdf
+  1:2    Directive invalid outside program
+  2:5    Expected `.program` directive before instruction
+  3:9    Expected program name
+  4:9    Expected constant value
+  5:9    Invalid number
+  6:16   Expected end of line
+  7:10   Expected expression
+  8:7    Invalid FIFO mode (valid options are TX4_RX4/TXRX, TX8/TX, RX8/RX, TX4_PUT4/TXPUT, TX4_GET4/TXGET, TX4_GETPUT4/PUTGET/GETPUT)
+  9:13   Invalid status mode (valid options are RXFIFO, TXFIFO, IRQ)
+ 10:12   Invalid clock divisor value
+ 11:11   Expected `)` to terminate expression 
+ 12:5    Expected instruction or directive
+ 15:2    Origin has already been defined for this program
+ 17:2    PIO version has already been defined for this program
+ 20:2    Wrap target has already been set for program
+ 21:2    `.origin` directive may not appear after `.wrap_target` directive
+ 23:2    `.pio_version` directive may not appear after instruction or `.word` directive
+ 24:2    `.fifo` directive may not appear after instruction or `.word` directive
+ 26:11   Expected `]` to end instruction delay value
+ 27:8    Expected IN source (valid options are PINS, X, Y, NULL, ISR, OSR)
+ 28:9    Expected OUT destination (valid options are PINS, X, Y, NULL/DISCARD, PINDIRS, PC, ISR, EXEC)
+ 29:2    Wrap source has already been set for program
+ 33:2    PIO version has already been implicitly set by another directive
+ 35:2    FIFO mode has already been implicitly set by another directive
+ 38:5    RXFIFO GET operation is not permitted; check `.fifo` directive
+ 39:5    RXFIFO PUT operation is not permitted; check `.fifo` directive
+ 40:19   Multiple IRQ index mode modifiers specified
+ 44:7    RXFIFO PUT/GET operations not supported by PIO version 0
+ 47:5    PUSH instruction disallowed by FIFO mode; TX4_RX4/TXRX or RX8/RX required
+ 48:9    Dynamic execution requires an explicit `.origin` directive
+ 51:2    `.wrap` directive must appear after at least one instruction
+ 53:5    PULL instruction disallowd by FIFO mode RX8/RX
+ 56:2    `.set` directive may not appear after instruction or `.word` directive
+ 57:2    `.side_set` directive may not appear after instruction or `.word` directive
+ 58:2    `.mov_status` directive may not appear after instruction or `.word` directive
+ 59:2    `.clock_div` directive may not appear after instruction or `.word` directive
+ 60:2    `.in` directive may not appear after instruction or `.word` directive
+ 61:2    `.out` directive may not appear after instruction or `.word` directive
+ 63:22   Multiple IRQ index mode modifiers specified
+ 65:2    SET bit count has already been defined for this program
+ 67:2    Side-set bit count has already been defined for this program
+ 68:2    MOV status mode has already been defined for this program
+ 69:2    MOV status mode has already been defined for this program
+ 71:2    Clock divisor has already been defined for this program
+ 73:2    Input config has already been defined for this program
+ 75:2    Output config has already been defined for this program
+ 78:12   Clock divisor integer part is outside the valid range [1, 65536]
+ 79:8    Instruction is missing side-set or else `.side_set` must use `opt` suffix
+ 80:5    Invalid WAIT mode; expected GPIO, PIN, JMPPIN/JMP_PIN, or IRQ
+ 82:14   Clock divisor fractional part must be a multiple of 1/256
+ 83:18   Clock divisor fractional part must be zero when integer divisor is 65536
+ 84:5    This program has no side-set bits configured
+ 87:13   `.mov_status irq` is not supported by PIO version 0
+ 88:9    IRQ index modes `next` and `prev` are not supported by PIO version 0
+ 89:5    WAIT JMPPIN is not supported by PIO version 0
+ 90:5    MOV PINDIRS is not supported by PIO version 0
+ 92:10   Constant expression overflows valid range [-0x10000000, 0x7FFFFFFF]
+ 93:23   Divisor may not be zero
+ 94:15   Bit shift amount may not be negative
+ 95:9    Expected symbol name
+ 97:2    FIFO mode has already been defined for this program
+ 98:2    Invalid directive
+ 99:19   Expected `<`
+102:2    `.origin` directive may not appear after instruction or `.word` directive
+103:15   Expected `[`
+104:17   Expected `]`
+105:20   Move source must be ISR when destination is RXFIFO
+106:9    Move destination must be OSR when source is RXFIFO
+107:9    Invalid destination for MOV (valid options are PINS, X, Y, PINDIRS, EXEC, PC, ISR, OSR)
+108:18   Invalid source for MOV (valid options are PINS, X, Y, NULL, STATUS, ISR, OSR)
+109:10   Expected X, Y, or OSRE
+110:12   Expected 0
+111:12   Expected 0
+112:11   Expected `--`, `==`, or `!=`
+113:11   Expected `--`, `==`, or `!=`
+114:9    Unresolvable symbol
+ 30:5    Expected program to end with an unconditional JMP instruction or `.wrap` directive
+ 55:5    Expected final JMP instruction to be unconditional (otherwise use `.wrap`)
+ 41:5    Jump target is outside of program, but program origin is not specified
+ 11:5    Non-relocatable programs overlap at address 0x0
+101:5    Non-relocatable programs overlap at address 0x0
